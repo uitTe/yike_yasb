@@ -10,7 +10,7 @@ from tests.win32.msvc import ToolchainMissing, find_toolchain
 from tests.win32.probe import ProbeResult, run_probe
 
 _CACHE_KEY = "yasb/win32-sdk-probe"
-_PROBE_SOURCES = ("probe.py", "msvc.py", "specs.py")
+_PROBE_SOURCES = ("probe.py", "msvc.py", "specs.py", "../../src/core/desktop/native/desktop_filter_protocol.h")
 _TOOLCHAIN = pytest.StashKey[str]()
 
 

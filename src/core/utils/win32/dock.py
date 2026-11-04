@@ -2,9 +2,11 @@ import ctypes
 import os
 from ctypes.wintypes import DWORD, POINT, RECT
 
+import win32service
 from PyQt6.QtCore import QObject, QTimer, pyqtSlot
 
 from core.utils.win32.bindings.dwmapi import DwmGetWindowAttribute
+from core.utils.win32.bindings.kernel32 import GetCurrentThreadId
 from core.utils.win32.bindings.user32 import (
     GetClassName,
     GetCursorPos,
@@ -25,10 +27,28 @@ from core.utils.win32.utils import get_process_info
 from core.utils.win32.win_key import WinKeyListener
 
 
+def input_desktop_active():
+    desktop = user32.OpenInputDesktop(0, False, 0x1)
+    if not desktop:
+        error = ctypes.get_last_error()
+        if error == 5:
+            return False
+        raise ctypes.WinError(error)
+    try:
+        current = user32.GetThreadDesktop(GetCurrentThreadId())
+        if not current:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return win32service.GetUserObjectInformation(desktop, 2) == win32service.GetUserObjectInformation(current, 2)
+    finally:
+        if not user32.CloseDesktop(desktop):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
 class DockWindowController(QObject):
-    def __init__(self, bars, parent=None):
+    def __init__(self, bars, parent=None, *, desktop_band=None):
         super().__init__(parent)
         self._bars = bars
+        self._desktop_band = desktop_band
         self._revealed = None
         self._desktop_visible = False
         self._foreground = GetForegroundWindow()
@@ -54,14 +74,56 @@ class DockWindowController(QObject):
         raise RuntimeError(message)
 
     @staticmethod
+    def _position_window(hwnd, after):
+        if not input_desktop_active():
+            return False
+        ctypes.set_last_error(0)
+        if SetWindowPos(hwnd, after, 0, 0, 0, 0, 0x213):
+            return True
+        error = ctypes.get_last_error()
+        if error == 5 and not input_desktop_active():
+            return False
+        failure = ctypes.WinError(error)
+        failure.add_note(f"Dock 定位失败，目标窗口={hwnd:#x}，参照窗口={after:#x}")
+        raise failure
+
+    @staticmethod
     def _position(bar, after):
-        if not SetWindowPos(int(bar.winId()), after, 0, 0, 0, 0, 0x13):
-            raise ctypes.WinError(ctypes.get_last_error())
+        return DockWindowController._position_window(int(bar.winId()), after)
+
+    def _lower_above_desktop(self):
+        members = self._desktop_band.members
+        if not members:
+            return False
+        anchor = members[-1]
+        docks = [int(bar.winId()) for bar in self._bars]
+        if (all(not GetWindowLong(hwnd, -20) & 8 for hwnd in docks)
+                and all(user32.GetWindow(hwnd, 2) == following
+                        for hwnd, following in zip(docks, [*docks[1:], anchor], strict=True))):
+            return True
+        # 使用自身窗口建立相邻顺序，随后把桌面窗口放回 Dock 下方。
+        with self._desktop_band.updating_order():
+            if not self._position_window(docks[0], anchor) or not self._position_window(anchor, docks[0]):
+                return False
+            for hwnd, previous in zip(docks[1:], docks[:-1], strict=True):
+                if not self._position_window(hwnd, previous):
+                    return False
+        return True
 
     def _lower(self):
+        if not input_desktop_active():
+            return False
+        if self._desktop_band is not None:
+            if not self._lower_above_desktop():
+                return False
+            self._revealed = None
+            return True
         docks = {int(bar.winId()) for bar in self._bars}
+        hosts = set(self._desktop_band.members) if self._desktop_band is not None else set()
         anchor = -2
         for hwnd in enum_windows():
+            if hwnd in hosts:
+                break
             if hwnd in docks or not IsWindowVisible(hwnd) or IsIconic(hwnd):
                 continue
             cloaked = DWORD()
@@ -73,13 +135,18 @@ class DockWindowController(QObject):
                 anchor = hwnd
         # 显示桌面会抬高桌面窗口；Dock 保持在桌面之前及可见应用之后。
         for bar in self._bars:
-            self._position(bar, anchor)
+            if not self._position(bar, anchor):
+                return False
             anchor = int(bar.winId())
         self._revealed = None
+        return True
 
     def _desktop_covered_bars(self):
         rectangles = []
+        hosts = set(self._desktop_band.members) if self._desktop_band is not None else set()
         for hwnd in enum_windows():
+            if hwnd in hosts:
+                continue
             if not IsWindowVisible(hwnd) or IsIconic(hwnd):
                 continue
             if GetClassName(hwnd) in {"Progman", "WorkerW"}:
@@ -142,6 +209,8 @@ class DockWindowController(QObject):
 
     @pyqtSlot()
     def _on_win_key(self):
+        if not input_desktop_active():
+            return
         self._sync()
         if self._shell_panel(GetForegroundWindow()):
             start_menu()
@@ -150,10 +219,11 @@ class DockWindowController(QObject):
         if self._unobstructed(bar):
             start_menu(int(bar.winId()))
             return
-        self._lower()
+        if not self._lower():
+            return
         self._foreground = GetForegroundWindow()
-        self._position(bar, -1)
-        self._revealed = bar
+        if self._position(bar, -1):
+            self._revealed = bar
 
     @pyqtSlot(int, int)
     def _on_mouse_pressed(self, x, y):
@@ -164,6 +234,8 @@ class DockWindowController(QObject):
                 self._lower()
 
     def _sync(self):
+        if not input_desktop_active():
+            return
         foreground = GetForegroundWindow()
         _, pid = get_window_thread_process_id(foreground)
         own_window = pid == os.getpid()
@@ -180,7 +252,8 @@ class DockWindowController(QObject):
                         and not GetWindowLong(int(bar.winId()), -20) & 8
                         and self._unobstructed(bar, allow_desktop=True)
                     ):
-                        self._position(bar, -1)
+                        if not self._position(bar, -1):
+                            return
                 self._desktop_visible = True
                 self._foreground = foreground
                 return

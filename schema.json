@@ -15813,6 +15813,12 @@
   },
   "additionalProperties": false,
   "properties": {
+    "desktop": {
+      "const": "desktop.yaml",
+      "default": "desktop.yaml",
+      "title": "Desktop",
+      "type": "string"
+    },
     "language": {
       "default": "en",
       "enum": [

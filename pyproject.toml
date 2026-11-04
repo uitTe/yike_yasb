@@ -26,6 +26,7 @@ dependencies = [
     "pillow==13.0.0",
     "qasync==0.28.0",
     "comtypes==1.4.17",
+    "pywin32==312",
     "python-dotenv==1.2.4",
     "tzdata==2026.4",
     "winrt.windows.foundation==3.2.1",
@@ -96,6 +97,7 @@ addopts = ["-ra"]
 strict = true
 faulthandler_timeout = "300"
 markers = [
+    "native_host: requires the actual Windows Qt platform and connected displays",
     "sdk: compares ctypes code with the Windows SDK; needs MSVC, skipped without it unless YASB_REQUIRE_SDK=1",
 ]
 

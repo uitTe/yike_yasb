@@ -34,6 +34,11 @@ def test_catalog_keeps_format_parameters():
         }, source
 
 
+def test_desktop_tray_action_has_both_languages():
+    assert tr("Organize desktop", language="en") == "Organize desktop"
+    assert tr("Organize desktop", language="zh_CN") == "整理桌面"
+
+
 def test_localized_defaults_preserve_custom_text(qapp):
     try:
         set_language("zh_CN")

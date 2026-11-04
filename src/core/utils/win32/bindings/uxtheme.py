@@ -1,9 +1,13 @@
 """Wrappers for uxtheme win32 API functions"""
 
-from ctypes import WinDLL, c_bool, c_int
-from ctypes.wintypes import HWND
+from ctypes import HRESULT, POINTER, WinDLL, c_bool, c_int
+from ctypes.wintypes import HDC, HWND, LPCWSTR, RECT
 
 uxtheme = WinDLL("uxtheme", use_last_error=True)
+uxtheme.SetWindowTheme.argtypes = [HWND, LPCWSTR, LPCWSTR]
+uxtheme.SetWindowTheme.restype = HRESULT
+uxtheme.DrawThemeParentBackground.argtypes = [HWND, HDC, POINTER(RECT)]
+uxtheme.DrawThemeParentBackground.restype = HRESULT
 
 # SetPreferredAppMode (135), AllowDarkModeForWindow (133) and FlushMenuThemes (136) are undocumented and exported
 # by ordinal only, so a build without them must not break the import

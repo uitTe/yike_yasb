@@ -7,6 +7,7 @@ from collections.abc import Callable
 from enum import Enum, auto
 from functools import partial
 from os import makedirs, path
+from pathlib import Path
 from typing import Any, TypedDict, override
 
 from PyQt6.QtCore import (
@@ -938,10 +939,21 @@ class WelcomeWizard(ViewBase, QDialog):
         groups: list[str] | None = None,
         overrides: dict[str, Any] | None = None,
     ) -> None:
+        from core.ui.config_document import ConfigDocument
+        from core.ui.config_transaction import ConfigTransaction
+        from core.ui.config_worker import run_config_action
+        from core.ui.document_version_store import assert_d_drive, snapshot
+
+        root = Path(DEFAULT_CONFIG_DIRECTORY)
+        assert_d_drive(root)
         if not path.isdir(DEFAULT_CONFIG_DIRECTORY):
             makedirs(DEFAULT_CONFIG_DIRECTORY)
-        with open(HOME_CONFIG_PATH, "w", encoding="utf-8") as f:
-            f.write(build_config(groups, overrides, language=get_language()))
+        baseline = {name: snapshot(root / name, allow_absent=True) for name in ("config.yaml", "desktop.yaml")}
+        documents = {"config.yaml": build_config(groups, overrides, language=get_language()).encode("utf-8"),
+                     "desktop.yaml": (baseline["desktop.yaml"].content
+                                      if baseline["desktop.yaml"].content is not None
+                                      else ConfigDocument._default_desktop_bytes())}
+        run_config_action(lambda: ConfigTransaction(root).save(documents, baseline))
         logging.info("Created config file at %s", HOME_CONFIG_PATH)
         with open(HOME_STYLES_PATH, "w", encoding="utf-8") as f:
             f.write(

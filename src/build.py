@@ -1,5 +1,6 @@
 import datetime
 import os
+import subprocess
 from pathlib import Path
 
 import PyQt6
@@ -26,6 +27,11 @@ build_timestamp = datetime.datetime.now(datetime.timezone(datetime.timedelta(hou
 
 hook_dll_name = "YASBTrayHook_arm64.dll" if display_arch == "ARM64" else "YASBTrayHook.dll"
 everything_dll_name = "EverythingARM64.dll" if display_arch == "ARM64" else "Everything64.dll"
+native_directory = Path(__file__).resolve().parent.parent / "work/desktop-organizer/native-bin"
+subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                str(Path(__file__).resolve().parent / "core/desktop/native/build.ps1"),
+                "-OutputDirectory", str(native_directory),
+                "-Architecture", "arm64" if display_arch == "ARM64" else "x64"], check=True)
 
 qt_directory = Path(PyQt6.__file__).parent / "Qt6"
 qt_plugins = {"generic", "iconengines", "imageformats", "networkinformation", "platforms", "styles", "tls"}
@@ -55,19 +61,29 @@ build_options = {
     "zip_include_packages": ["*"],
     "no_compress": True,
     "zip_filename": "library.zip",
-    "zip_includes": [("defaults/config.yaml", "core/default_config.yaml")],
+    "zip_includes": [("defaults/config.yaml", "core/default_config.yaml"),
+                     ("defaults/desktop.yaml", "core/default_desktop.yaml")],
     "build_exe": "dist",
     "include_msvcr": True,
     "includes": [
         "holidays.countries",
         "winrt.windows.applicationmodel",
+        "win32security",
+        "pywintypes",
     ],
     "optimize": 1,
     "include_files": [
-        ("defaults", "defaults"),
+        (str(native_directory / "YASBDesktopFilter.dll"), "YASBDesktopFilter.dll"),
+        *[(str(path), f"defaults/{path.name}") for path in sorted(Path("defaults").iterdir())
+          if path.is_file() and path.suffix in (".yaml", ".css")],
         ("../docs/examples", "examples"),
         ("../docs/language.md", "language.md"),
         ("../docs/settings-page.md", "settings-page.md"),
+        ("../docs/Desktop-Host.md", "Desktop-Host.md"),
+        ("../schema.json", "schema.json"),
+        ("../desktop.schema.json", "desktop.schema.json"),
+        ("../LICENSE", "LICENSE"),
+        ("../THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"),
         (icon_png, "assets/images/app_icon.png"),
         ("assets/images/start.svg", "assets/images/start.svg"),
         ("assets/images/notification-bell.svg", "assets/images/notification-bell.svg"),
@@ -158,14 +174,15 @@ executables = [
     ),
 ]
 
-setup(
-    name="YASB Yike",
-    version=BUILD_VERSION,
-    author="shuf",
-    description="YASB Yike",
-    executables=executables,
-    options={
-        "build_exe": build_options,
-        "bdist_msi": bdist_msi_options,
-    },
-)
+if __name__ == '__main__':
+    setup(
+        name="YASB Yike",
+        version=BUILD_VERSION,
+        author="shuf",
+        description="YASB Yike",
+        executables=executables,
+        options={
+            "build_exe": build_options,
+            "bdist_msi": bdist_msi_options,
+        },
+    )

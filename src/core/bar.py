@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, override
 
 from PyQt6.QtCore import QEvent, QObject, QRect, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCloseEvent, QContextMenuEvent, QResizeEvent, QScreen, QShowEvent
-from PyQt6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QToolButton, QWidget
+from PyQt6.QtWidgets import QApplication, QFrame, QGridLayout, QHBoxLayout, QToolButton, QWidget
 
 from core.bar_helper import (
     AppBarManager,
@@ -41,6 +41,7 @@ class Bar(QWidget):
         widgets: dict[str, list[BaseWidget]],
         config: BarConfig,
         init: bool = False,
+        services=None,
     ):
         super().__init__()
         self.skip_animation = False
@@ -64,6 +65,7 @@ class Bar(QWidget):
         self._layouts = self.config.layouts
         self._autohide_bar = self.window_flags["auto_hide"]
         self._widgets = widgets  # Store widgets reference for context menu
+        self.services = services
         self._widget_config_map = self.config.widgets.model_dump() or {}
         self._is_auto_width = str(self.config.dimensions.width).lower() == "auto"
         self._style = self.config.style
@@ -297,6 +299,14 @@ class Bar(QWidget):
                     widget.bar_id = self.bar_id
                     widget.monitor_hwnd = self.monitor_hwnd
                     layout.addWidget(widget, 1 if widget.property("expanding") else 0)
+                    if self.services is not None:
+                        from core.desktop.host_context import HostContext
+                        from core.desktop.services import instance_id
+
+                        widget.bar = self
+                        widget.attach(HostContext(self.bar_id, "bar", instance_id(), self.target_screen,
+                                                  self.monitor_hwnd, self.services))
+                        QTimer.singleShot(0, widget.update_host_anchor)
 
             if config["alignment"] == "left" and config["stretch"] and not expanding:
                 layout.addStretch(1)
@@ -350,6 +360,19 @@ class Bar(QWidget):
 
     @override
     def closeEvent(self, a0: QCloseEvent | None) -> None:
+        app = QApplication.instance()
+        coordinator = getattr(app, "shutdown_coordinator", None)
+        if coordinator is not None and not getattr(self, "_shutdown_approved", False):
+            from core.utils.controller import exit_application
+
+            if a0 is not None:
+                a0.ignore()
+            exit_application("状态栏窗口请求退出。")
+            return
+        for group in self._widgets.values():
+            for widget in group:
+                widget.detach()
+                widget.close()
         if (self._hide_on_fullscreen or self.window_flags["windows_app_bar"]) and self.app_bar_manager:
             AppBarManager().unregister_bar(int(self.winId()))
 
@@ -364,6 +387,10 @@ class Bar(QWidget):
     @override
     def resizeEvent(self, a0: QResizeEvent | None) -> None:
         super().resizeEvent(a0)
+        if hasattr(self, "_widgets"):
+            for group in self._widgets.values():
+                for widget in group:
+                    widget.update_host_anchor()
         # On a DPI change Qt keeps the old native size when the logical size is unchanged
         if a0 is not None and a0.size() != self.bar_frame.size():
             QTimer.singleShot(0, self.position_bar)

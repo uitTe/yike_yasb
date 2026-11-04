@@ -14,7 +14,7 @@ from core.utils.win32.constants import (
 from core.utils.win32.structs import PROCESS_INFORMATION, STARTUPINFOEXW
 
 
-def start_independent_process(command: list[str]) -> int:
+def start_independent_process(command: list[str], *, keep_handle: bool = False) -> int | tuple[int, int]:
     """从桌面进程继承生命周期，同时保留调用方的环境变量和工作目录。"""
     if not command:
         raise ValueError("启动命令不能为空。")
@@ -65,9 +65,10 @@ def start_independent_process(command: list[str]) -> int:
             ctypes.byref(process),
         ):
             raise ctypes.WinError(GetLastError())
-        resources.callback(kernel32.CloseHandle, process.hProcess)
+        if not keep_handle:
+            resources.callback(kernel32.CloseHandle, process.hProcess)
         resources.callback(kernel32.CloseHandle, process.hThread)
-        return process.dwProcessId
+        return (process.dwProcessId, process.hProcess) if keep_handle else process.dwProcessId
 
 
 def is_process_running(process_name: str) -> bool:

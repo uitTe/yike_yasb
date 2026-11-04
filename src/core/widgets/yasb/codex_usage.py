@@ -209,6 +209,7 @@ class CodexUsageWidget(BaseWidget):
         self.callback_right = self.config.callbacks.on_right
 
         self._service.data_ready.connect(self._on_data)
+        self.add_disposer(self._release_service)
         self.destroyed.connect(lambda *_: self._release_service())
         self._update_label()
 
@@ -221,10 +222,8 @@ class CodexUsageWidget(BaseWidget):
         if self._service_released:
             return
         self._service_released = True
-        try:
-            self._service.release()
-        except RuntimeError:
-            pass
+        self._service.data_ready.disconnect(self._on_data)
+        self._service.release()
 
     def _refresh(self) -> None:
         if is_valid_qobject(self._menu) and self._menu.isVisible() and is_valid_qobject(self._refresh_button):

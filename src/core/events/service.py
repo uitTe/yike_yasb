@@ -3,7 +3,7 @@ import logging
 from threading import RLock
 from typing import Any
 
-from PyQt6.QtCore import QObject, pyqtBoundSignal
+from PyQt6.QtCore import QMetaMethod, QObject, pyqtBoundSignal
 
 from core.events.base import Event
 
@@ -55,6 +55,20 @@ class EventService(QObject):
                     with self._mutex:
                         if event_signal in event_signals:
                             event_signals.remove(event_signal)
+
+    def unregister_signals(self, owner: QObject) -> None:
+        """解除组件及其子对象已经登记的信号订阅。"""
+        signals = []
+        for obj in (owner, *owner.findChildren(QObject)):
+            meta = obj.metaObject()
+            for index in range(meta.methodCount()):
+                method = meta.method(index)
+                if method.methodType() == QMetaMethod.MethodType.Signal:
+                    signals.append(getattr(obj, bytes(method.name()).decode()))
+        with self._mutex:
+            for event_type in tuple(self._registered_event_signals):
+                for signal in signals:
+                    self.unregister_event(event_type, signal)
 
     def clear(self):
         with self._mutex:

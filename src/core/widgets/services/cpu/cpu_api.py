@@ -322,12 +322,17 @@ class CpuWorker(QThread):
     def stop(self):
         """Signal the worker to stop."""
         self._stop_event.set()
-        self.wait(2000)
-        CpuWorker._instance = None
+        if not self.wait(5000):
+            raise TimeoutError("CPU Provider 尚未结束。")
+        if CpuWorker._instance is self:
+            CpuWorker._instance = None
+
+    def start(self):
+        self._stop_event.clear()
+        super().start()
 
     def run(self):
         """Collect CPU data in a loop until stopped."""
-        self._stop_event.clear()
         while not self._stop_event.is_set():
             started = time.perf_counter()
             try:

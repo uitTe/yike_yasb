@@ -104,3 +104,37 @@ def test_atomic_stylesheet_save_notifies(qapp, watched_config):
     assert target.write(contents) == len(contents)
     assert target.commit()
     wait_for_signal(qapp, spy, 1)
+
+
+def test_desktop_companion_commit_notifies_once_with_matching_receipt(qapp, watched_config):
+    path, manager, handler = watched_config
+    spy = QSignalSpy(manager.config_modified)
+    document = ConfigDocument(path)
+    document.assign(("debug",), not document.data.get("debug", False))
+    document.save()
+    wait_for_signal(qapp, spy, 1)
+    desktop = ConfigDocument(path.with_name("desktop.yaml"))
+    desktop.assign(("enabled",), True)
+    desktop.save()
+    wait_for_signal(qapp, spy, 2)
+    assert handler.last_commit.commit_id == desktop.last_commit.commit_id
+    assert handler.last_commit.config == document.last_commit.config
+    assert not spy.wait(300)
+
+
+def test_pair_transaction_withholds_partial_config_notifications(qapp, watched_config):
+    from core.ui.config_transaction import ConfigTransaction
+
+    path, manager, _handler = watched_config
+    document = ConfigDocument(path)
+    spy = QSignalSpy(manager.config_modified)
+    contents = {"config.yaml": path.read_bytes() + b"\n# pair commit\n",
+                "desktop.yaml": ConfigDocument._default_desktop_bytes()}
+    transaction = ConfigTransaction(path.parent)
+    with transaction.prepare(contents, document.baseline) as session:
+        session.apply_next()
+        assert not spy.wait(150)
+        session.apply_next()
+        session.commit()
+    wait_for_signal(qapp, spy, 1)
+    assert not spy.wait(300)

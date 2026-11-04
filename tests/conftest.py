@@ -4,6 +4,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, QTimer
 from PyQt6.QtWidgets import QApplication
 
 _REDIRECTED_ENV = ("LOCALAPPDATA",)
@@ -25,6 +27,13 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    global _qapp
+    if _qapp is not None:
+        QTimer.singleShot(0, _qapp.quit)
+        _qapp.exec()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        sip.delete(_qapp)
+        _qapp = None
     for name, value in _saved_env.items():
         if value is None:
             os.environ.pop(name, None)

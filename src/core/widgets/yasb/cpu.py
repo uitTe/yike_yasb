@@ -18,9 +18,6 @@ from core.widgets.services.cpu.cpu_api import CpuData, CpuFreq, CpuWorker
 class CpuWidget(BaseWidget):
     validation_schema = CpuConfig
 
-    _instances: list[CpuWidget] = []
-    _worker: CpuWorker | None = None
-
     def __init__(self, config: CpuConfig):
         super().__init__(class_name=f"cpu-widget {config.class_name}")
         self.config = config
@@ -42,16 +39,10 @@ class CpuWidget(BaseWidget):
         self.callback_right = self.config.callbacks.on_right
         self.callback_middle = self.config.callbacks.on_middle
 
-        # Add this instance to the shared instances list
-        if self not in CpuWidget._instances:
-            CpuWidget._instances.append(self)
-
-        # Start the shared CPU worker thread
-        if self.config.update_interval > 0 and CpuWidget._worker is None:
+        if self.config.update_interval > 0:
             worker = CpuWorker.get_instance(self.config.update_interval)
-            worker.data_ready.connect(CpuWidget._on_data_ready)
-            worker.start()
-            CpuWidget._worker = worker
+            self.connect_provider(worker.data_ready, self._on_data_ready)
+            self.use_provider(worker)
 
         self._show_placeholder()
 
@@ -66,18 +57,17 @@ class CpuWidget(BaseWidget):
         )
         self._update_label(data)
 
-    @classmethod
-    def _on_data_ready(cls, data: CpuData):
-        """Slot called on the main thread when new CPU data arrives from the worker."""
-        for inst in cls._instances[:]:
-            try:
-                inst._last_data = data
-                inst._update_label(data)
-                if inst.config.menu.enabled:
-                    inst._history.append(data.percent)
-                    inst._update_popup(data)
-            except RuntimeError:
-                cls._instances.remove(inst)
+    def _on_data_ready(self, data: CpuData):
+        self._last_data = data
+        self._history.append(data.percent)
+        if self.provider_refresh_allowed():
+            self.refresh()
+
+    def refresh(self) -> None:
+        if self._last_data is not None:
+            self._update_label(self._last_data)
+            if self.config.menu.enabled:
+                self._update_popup(self._last_data)
 
     def _update_popup(self, data: CpuData):
         """Push fresh data into the open popup if visible."""

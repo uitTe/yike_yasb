@@ -113,6 +113,10 @@ class SystemTrayManager(QSystemTrayIcon):
             add_item(hmenu, "Open Settings", self.open_settings)
             add_item(hmenu, "Open Config", self.open_config)
             add_item(hmenu, "Reload YASB", self._reload_application)
+            desktop = self._bar_manager.desktop_manager
+            if desktop is not None:
+                add_item(hmenu, 'Organize desktop', desktop.arrange)
+                add_item(hmenu, 'New desktop box', desktop.create_box)
             add_sep(hmenu)
 
             if self.komorebi_enabled and self.is_wm_installed("komorebi"):

@@ -1,4 +1,3 @@
-import atexit
 import logging
 import os
 import re
@@ -88,7 +87,7 @@ class ActiveWindowWidget(BaseWidget):
         self._icons = IconService.instance()
         self._app_name_cache: dict[int, str] = {}
         if self.config.label_icon:
-            self._icons.icons_changed.connect(self._refresh_icon)
+            self.connect_provider(self._icons.icons_changed, self._refresh_icon)
             self._widget_container_layout.addWidget(self._window_icon_label)
         self._widget_container_layout.addWidget(self._window_title_text)
         self.register_callback("toggle_label", self._toggle_title_text)
@@ -115,28 +114,11 @@ class ActiveWindowWidget(BaseWidget):
         self._window_update_timer.setSingleShot(True)
         self._window_update_timer.timeout.connect(self._process_debounced_update)
         self._pending_window_update: tuple[int, WinEvent] | None = None
+        self._pending_host_refresh: tuple[int, WinEvent] | None = None
         self._last_update_time = QElapsedTimer()
         self._last_update_time.start()
 
         self._update_throttle_ms = 250  # Minimum ms between updates for high-frequency classes
-
-        atexit.register(self._stop_events)
-        try:
-            self.destroyed.connect(self._on_destroyed)  # type: ignore[attr-defined]
-        except Exception:
-            pass
-
-    def _on_destroyed(self, *args: object) -> None:
-        try:
-            # Unregister all events we registered
-            self._event_service.unregister_event(WinEvent.EventSystemForeground, self.foreground_change)
-            self._event_service.unregister_event(WinEvent.EventSystemMoveSizeEnd, self.foreground_change)
-            self._event_service.unregister_event(WinEvent.EventObjectNameChange, self.window_name_change)
-            self._event_service.unregister_event(WinEvent.EventObjectStateChange, self.window_name_change)
-            self._event_service.unregister_event(WinEvent.EventObjectDestroy, self.window_destroy)
-            self._event_service.unregister_event("workspace_update", self.focus_change_workspaces)
-        except Exception:
-            pass
 
     def _rewrite_filter(self, text: str) -> str:
         """Applies rewrite rules to the given text."""
@@ -172,9 +154,6 @@ class ActiveWindowWidget(BaseWidget):
                 self._window_icon_label.hide()
         else:
             self.hide()
-
-    def _stop_events(self) -> None:
-        self._event_service.clear()
 
     def _on_focus_change_workspaces(self, event: str) -> None:
         # Temporary fix for MoveWindow event from Komorebi: MoveWindow event is not sending enough data to know on which monitor the window is being moved also animation is a problem and because of that we are using singleShot to try catch the window after the animation is done and this will run only on MoveWindow event
@@ -238,6 +217,18 @@ class ActiveWindowWidget(BaseWidget):
         return super().event(a0)
 
     def _on_focus_change_event(self, hwnd: int, event: WinEvent) -> None:
+        if not self.provider_refresh_allowed():
+            self._pending_host_refresh = hwnd, event
+            return
+        self._apply_focus_change(hwnd, event)
+
+    def refresh(self) -> None:
+        pending = self._pending_host_refresh
+        self._pending_host_refresh = None
+        hwnd, event = pending or (GetForegroundWindow(), WinEvent.EventSystemForeground)
+        self._apply_focus_change(hwnd, event)
+
+    def _apply_focus_change(self, hwnd: int, event: WinEvent) -> None:
         win_info = get_hwnd_info(hwnd)
         if (
             not win_info

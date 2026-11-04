@@ -11,12 +11,14 @@ tuna import_times.log
 
 import argparse
 import datetime
+import json
 import os
 import subprocess
 import sys
 import textwrap
 import time
 import winreg
+from pathlib import Path
 from typing import Any
 
 from core.cli.pipe import CLI_SERVER_PIPE_NAME, LOG_SERVER_PIPE_NAME, read_message, write_message
@@ -122,12 +124,38 @@ class CLIHandler:
                 return
 
             response_text = response.decode("utf-8").strip()
-            if response_text != "ACK":
+            if command.split()[0] in ("stop", "reload"):
+                result = json.loads(response_text)
+            elif response_text == "ACK":
+                result = {"state": "accepted"}
+            else:
                 print(f"Received unexpected response: {response_text}")
+                result = None
 
             CloseHandle(pipe_handle)
+            return result
         except Exception as e:
             print(f"Error: {e}")
+
+    def wait_for_reload(self, receipt, timeout: float):
+        from core.desktop.restart_supervisor import load_record
+        from core.desktop.runtime import owner_alive
+
+        deadline = time.monotonic() + timeout
+        folder = Path(receipt["status_endpoint"]).parent
+        while True:
+            record = load_record(folder)
+            if record.ticket_id != receipt["ticket_id"]:
+                raise RuntimeError("重载回执与监督票据不符。")
+            if record.phase == "ready":
+                return {"ticket_id": record.ticket_id, "phase": record.phase}
+            if record.phase in ("failed", "cancelled"):
+                raise RuntimeError(record.detail or f"重载阶段：{record.phase}")
+            if record.supervisor is None or not owner_alive(record.supervisor.pid, record.supervisor.created):
+                raise RuntimeError(f"重载监督进程已经结束，票据阶段：{record.phase}")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"重载等待超时，票据阶段：{record.phase}")
+            time.sleep(0.2)
 
     def _open_startup_registry(self, access_flag: int):
         """Helper function to open the startup registry key."""
@@ -218,6 +246,8 @@ class CLIHandler:
             action="store_true",
             help="Silence print messages",
         )
+        reload_parser.add_argument("--wait", action="store_true", help="Wait for the replacement instance to become ready")
+        reload_parser.add_argument("--timeout", type=float, default=120, help="Reload readiness timeout in seconds")
 
         enable_autostart_parser = subparsers.add_parser(
             "enable-autostart",
@@ -330,6 +360,8 @@ class CLIHandler:
             help="Show help message",
         )
         args = parser.parse_args()
+        if args.command == "reload" and args.timeout <= 0:
+            parser.error("--timeout 必须大于零。")
         if args.command == "start":
             if not args.silent:
                 print(
@@ -354,15 +386,25 @@ class CLIHandler:
                     if is_process_running(proc):
                         subprocess.run(["taskkill", "/f", "/im", proc], creationflags=subprocess.CREATE_NO_WINDOW)
             else:
-                self.send_command_to_application("stop")
+                response = self.send_command_to_application("stop")
+                if response is None or response.get("error"):
+                    print(response)
+                    sys.exit(1)
             sys.exit(0)
         elif args.command == "reload":
-            if is_process_running("yasb.exe"):
-                if not args.silent:
-                    print("Reload YASB...")
-                self.send_command_to_application("reload")
-            else:
-                print("YASB is not running. Reload aborted.")
+            if not args.silent:
+                print("Reload YASB...")
+            response = self.send_command_to_application("reload")
+            if response is None or response.get("error") or response.get("receipt") is None:
+                print(response)
+                sys.exit(1)
+            try:
+                result = self.wait_for_reload(response["receipt"], args.timeout) if args.wait else response["receipt"]
+            except (OSError, RuntimeError, TimeoutError) as error:
+                print(str(error))
+                sys.exit(1)
+            if not args.silent:
+                print(json.dumps(result, ensure_ascii=False))
             sys.exit(0)
 
         elif args.command == "show-bar":

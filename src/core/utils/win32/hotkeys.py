@@ -154,14 +154,18 @@ def parse_hotkey(hotkey: object) -> tuple[int, int] | None:
 class HotkeyDispatcher(QObject):
     """Dispatches hotkey events to widgets via EventService on the main Qt thread."""
 
-    def __init__(self) -> None:
+    def __init__(self, services=None) -> None:
         super().__init__()
         self._event_service = EventService()
+        self.services = services
 
     @pyqtSlot(str, str, str)
     def dispatch(self, widget_name: str, action: str, screen_name: str) -> None:
         """Dispatch a hotkey event to the target widget."""
-        self._event_service.emit_event("handle_widget_hotkey", widget_name, action, screen_name)
+        if self.services is not None:
+            self.services.dispatch_hotkey(widget_name, action, screen_name)
+        else:
+            self._event_service.emit_event("handle_widget_hotkey", widget_name, action, screen_name)
 
 
 class HotkeyListener(QThread):

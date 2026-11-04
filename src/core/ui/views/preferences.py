@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
+from PyQt6 import sip
 from PyQt6.QtCore import QSignalBlocker, QSize, Qt
 from PyQt6.QtGui import QAction, QCloseEvent
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
@@ -35,6 +36,7 @@ from core.config import get_config_path
 from core.i18n import get_language, initialize_language, set_language
 from core.ui.components.toggle_switch import ToggleSwitch
 from core.ui.config_document import ConfigChangedError, ConfigDocument, ConfigPath, widget_models
+from core.ui.document_version_store import DocumentRecoveryError
 from core.ui.views.view_base import ViewBase
 from core.ui.widget_catalog import CATALOG, initial_options, text, words
 from core.ui.widget_inputs import WidgetInputs, validate_inputs
@@ -229,6 +231,9 @@ class SettingsWindow(ViewBase, QMainWindow):
     def __init__(self, document: ConfigDocument | None = None):
         super().__init__()
         self.document = document if document is not None else ConfigDocument()
+        self.desktop_document = None
+        self.desktop_page = None
+        self._reload_threads = set()
         set_language(self.document.data.get("language", "en"))
         if set(CATALOG) != set(widget_models()):
             raise RuntimeError("组件目录与程序内置组件不一致。")
@@ -318,6 +323,10 @@ class SettingsWindow(ViewBase, QMainWindow):
         self.reload_button = QPushButton(text("Reload file", "重新读取"))
         self.reload_button.clicked.connect(self.reload_file)
         footer.addWidget(self.reload_button)
+        self.resolve_button = QPushButton(text('Choose configuration versions', '选择配置版本'))
+        self.resolve_button.clicked.connect(self.resolve_configuration)
+        self.resolve_button.hide()
+        footer.addWidget(self.resolve_button)
         self.save_button = QPushButton(text("Save changes", "保存配置"))
         self.save_button.setProperty("role", "primary")
         self.save_button.clicked.connect(self.save)
@@ -326,6 +335,12 @@ class SettingsWindow(ViewBase, QMainWindow):
         layout.addLayout(main, 1)
 
     def switch_language(self) -> None:
+        try:
+            self._collect_desktop()
+        except (OSError, ValueError, YAMLError) as error:
+            self._show_error(str(error))
+            return
+        self.desktop_page = None
         language = "en" if get_language() == "zh_CN" else "zh_CN"
         self.document.assign(("language",), language)
         set_language(language)
@@ -343,6 +358,12 @@ class SettingsWindow(ViewBase, QMainWindow):
             overview.setData(0, Qt.ItemDataRole.UserRole, ())
             self.navigation.addTopLevelItem(overview)
             selected = overview if not chosen else None
+            desktop = QTreeWidgetItem([text('Desktop', '桌面')])
+            desktop.setData(0, Qt.ItemDataRole.UserRole, ('desktop',))
+            self.navigation.addTopLevelItem(desktop)
+            self.desktop_navigation = desktop
+            if chosen == ('desktop',):
+                selected = desktop
             for category, title in (("bars", text("Status bars", "状态栏")), ("widgets", text("Added widgets", "已添加的组件"))):
                 group = QTreeWidgetItem([title])
                 group.setFlags(Qt.ItemFlag.ItemIsEnabled)
@@ -374,10 +395,30 @@ class SettingsWindow(ViewBase, QMainWindow):
     def _selected(self, item: QTreeWidgetItem | None, _previous=None) -> None:
         if item is None or item.data(0, Qt.ItemDataRole.UserRole) is None:
             return
+        try:
+            self._collect_desktop()
+        except (OSError, ValueError, YAMLError) as error:
+            self._show_error(str(error))
+            with QSignalBlocker(self.navigation):
+                self.navigation.setCurrentItem(self.desktop_navigation)
+            return
+        self.desktop_page = None
         clear_layout(self.content_layout)
         self.form = None
         self.current_path = tuple(item.data(0, Qt.ItemDataRole.UserRole))
         path = self.current_path
+        if path == ('desktop',):
+            from core.ui.views.desktop_page import DesktopSettingsPage
+
+            if self.desktop_document is None:
+                self.desktop_document = ConfigDocument(self.document.path.parent / 'desktop.yaml')
+            self.title.setText(text('Desktop organization', '桌面整理'))
+            self.description.setText(text('Group desktop items into movable boxes.', '通过可移动的盒子分类显示桌面项目。'))
+            self.desktop_page = DesktopSettingsPage(self.desktop_document, self.document, self)
+            self.desktop_page.changed.connect(self._dirty_changed)
+            self.content_layout.addWidget(self.desktop_page)
+            self.content_layout.addStretch()
+            return
         if not path:
             self.title.setText(text("Make your bar your own", "管理状态栏与组件"))
             self.description.setText(text("Choose a widget, select a bar and position, then save.", "选择组件，指定状态栏与位置，保存后即可使用。"))
@@ -617,8 +658,10 @@ class SettingsWindow(ViewBase, QMainWindow):
             self._dirty_changed()
 
     def _dirty_changed(self) -> None:
-        self.save_button.setEnabled(self.document.dirty)
-        self.status.setText(text("Unsaved changes", "有未保存的修改") if self.document.dirty else text("All changes saved", "全部修改已保存"))
+        dirty = self.document.dirty or (self.desktop_document is not None and self.desktop_document.dirty)
+        dirty |= self.desktop_page is not None and self.desktop_page.pending
+        self.save_button.setEnabled(dirty)
+        self.status.setText(text("Unsaved changes", "有未保存的修改") if dirty else text("All changes saved", "全部修改已保存"))
 
     def _show_error(self, message: str) -> None:
         self.message.setStyleSheet("color: #ff9696;")
@@ -627,18 +670,21 @@ class SettingsWindow(ViewBase, QMainWindow):
 
     def save(self) -> bool:
         try:
+            self._collect_desktop()
             for name in self.edited_widgets:
                 entry = self.document.value(("widgets", name))
                 validate_inputs(CATALOG[entry["type"]], entry.get("options", {}))
-            self.document.save()
-        except ConfigChangedError:
-            self._show_error(text("The file was changed by another program. Reload it before saving.", "配置文件已被其他程序修改，请重新读取后再保存。"))
+            self.document.save(companion=self.desktop_document)
+        except (ConfigChangedError, DocumentRecoveryError):
+            self._show_error(text('The file was changed by another program. Choose the versions to retain.',
+                                  '配置文件已被其他程序修改，请选择需要保留的版本。'))
+            self.resolve_button.show()
             return False
         except OSError:
             self._show_error(text("Unable to write the configuration. Check folder access permissions.", "无法写入配置文件，请检查程序配置文件夹的访问权限。"))
             return False
-        except (ValueError, YAMLError):
-            self._show_error(text("Unable to save. Complete required information and check component references.", "无法保存，请填写必填信息并检查组件引用。"))
+        except (ValueError, YAMLError) as error:
+            self._show_error(text('Unable to save: ', '无法保存：') + str(error))
             return False
         self.edited_widgets.clear()
         self.message.setStyleSheet("color: #9ddcaf;")
@@ -651,7 +697,33 @@ class SettingsWindow(ViewBase, QMainWindow):
         self._dirty_changed()
         return True
 
+    def _collect_desktop(self):
+        if self.desktop_page is not None and not sip.isdeleted(self.desktop_page) and self.desktop_page.pending:
+            self.desktop_page.collect()
+
+    def resolve_configuration(self):
+        from core.ui.views.desktop_page import ConfigurationRecoveryDialog
+
+        drafts = {name: value.content for name, value in self.document.baseline.items()}
+        drafts['config.yaml'] = self.document.draft_bytes()
+        drafts['desktop.yaml'] = (self.desktop_document.draft_bytes() if self.desktop_document is not None
+                                  else drafts['desktop.yaml'] or ConfigDocument._default_desktop_bytes())
+        dialog = ConfigurationRecoveryDialog(self.document.path.parent, drafts=drafts, parent=self)
+        dialog.exec()
+        if dialog.saved:
+            self.desktop_page = None
+            self.document.reload()
+            if self.desktop_document is not None:
+                self.desktop_document.reload()
+            self._navigation(select=self.current_path)
+            self._dirty_changed()
+
     def restore_defaults(self) -> None:
+        try:
+            self._collect_desktop()
+        except (OSError, ValueError, YAMLError) as error:
+            self._show_error(str(error))
+            return
         confirmation = QMessageBox(
             QMessageBox.Icon.Question,
             text("Restore default configuration", "恢复默认配置"),
@@ -670,6 +742,7 @@ class SettingsWindow(ViewBase, QMainWindow):
         self.edited_widgets.clear()
         self.search.clear()
         set_language(self.document.data.get("language", "en"))
+        self.desktop_page = None
         self._build()
         self._navigation(select=())
         self._dirty_changed()
@@ -679,18 +752,23 @@ class SettingsWindow(ViewBase, QMainWindow):
             subprocess.run([*command, "reload"], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
     def reload_file(self) -> None:
-        if self.document.dirty and QMessageBox.question(
+        dirty = self.document.dirty or (self.desktop_document is not None and self.desktop_document.dirty)
+        dirty |= self.desktop_page is not None and self.desktop_page.pending
+        if dirty and QMessageBox.question(
             self, text("Reload file", "重新读取"), text("Discard unsaved changes and reload?", "放弃未保存的修改并重新读取？"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         ) != QMessageBox.StandardButton.Yes:
             return
         try:
             self.document.reload()
+            if self.desktop_document is not None:
+                self.desktop_document.reload()
         except (ValueError, OSError, YAMLError):
             self._show_error(text("Unable to read a valid configuration file.", "无法读取有效的配置文件。"))
             return
         self.edited_widgets.clear()
         set_language(self.document.data.get("language", "en"))
+        self.desktop_page = None
         self._build()
         self._navigation()
         self._dirty_changed()
@@ -698,7 +776,13 @@ class SettingsWindow(ViewBase, QMainWindow):
     def closeEvent(self, event: QCloseEvent | None) -> None:
         if event is None:
             return
-        if self.document.dirty:
+        if any(worker.isRunning() for worker in self._reload_threads):
+            self._show_error('重载监督正在确认实际结果，请等待本次请求结束。')
+            event.ignore()
+            return
+        dirty = self.document.dirty or (self.desktop_document is not None and self.desktop_document.dirty)
+        dirty |= self.desktop_page is not None and self.desktop_page.pending
+        if dirty:
             choice = QMessageBox.question(
                 self, text("Unsaved changes", "未保存的修改"), text("Save changes before closing?", "关闭前保存修改？"),
                 QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
@@ -712,18 +796,27 @@ class SettingsWindow(ViewBase, QMainWindow):
 
 def main() -> int:
     app = QApplication(sys.argv)
-    name = "yasb-settings-" + hashlib.sha256(str(Path(SCRIPT_PATH).resolve()).encode()).hexdigest()[:16]
+    name = "yasb-settings-" + hashlib.sha256(str(Path(get_config_path()).resolve()).encode()).hexdigest()[:16]
     socket = QLocalSocket()
     socket.connectToServer(name)
     if socket.waitForConnected(300):
+        socket.write(b'desktop' if '--desktop' in sys.argv else b'settings')
+        socket.waitForBytesWritten(300)
         socket.disconnectFromServer()
         return 0
     try:
         initialize_language()
         window = SettingsWindow()
     except (ValueError, OSError, YAMLError):
-        QMessageBox.critical(None, text("Configuration error", "配置错误"), text("Unable to read the program configuration file.", "无法读取程序配置文件，请检查配置文件内容及访问权限。"))
-        return 1
+        from core.ui.views.desktop_page import ConfigurationRecoveryDialog
+
+        recovery = ConfigurationRecoveryDialog(Path(get_config_path()).parent)
+        recovery.exec()
+        if not recovery.saved:
+            return 1
+        window = SettingsWindow()
+    if '--desktop' in sys.argv:
+        window._navigation(select=('desktop',))
     server = QLocalServer(window)
     if not server.listen(name):
         raise RuntimeError(server.errorString())
@@ -731,6 +824,8 @@ def main() -> int:
     def activate() -> None:
         while server.hasPendingConnections():
             connection = server.nextPendingConnection()
+            if connection.waitForReadyRead(300) and bytes(connection.readAll()) == b'desktop':
+                window._navigation(select=('desktop',))
             connection.disconnectFromServer()
             connection.deleteLater()
         window.showNormal()

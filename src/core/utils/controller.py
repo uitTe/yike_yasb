@@ -1,65 +1,44 @@
+import asyncio
 import logging
-import os
-import sys
-import threading
 
-from PyQt6.QtCore import QMetaObject, QProcess, Qt
 from PyQt6.QtWidgets import QApplication
 
 from core.application import YASBApplication
 from core.cli.server import CliPipeHandler
 from core.events.service import EventService
-from core.utils.process import start_independent_process
-from settings import IS_FROZEN
 
-_reload_lock = threading.Lock()
 _cli_pipe_handler: CliPipeHandler | None = None
 
 
 def reload_application(msg: str = "Reloading Application..."):
-    if not _reload_lock.acquire(blocking=False):
-        logging.warning("Reload already in progress, ignoring additional reload request.")
-        return
+    from core.desktop.shutdown import ControlAction
+
     logging.info(msg)
-    args = list(sys.argv[1:] if IS_FROZEN else sys.argv)
-    if "--restart-wait" not in args:
-        args.append("--restart-wait")
-
-    if IS_FROZEN:
-        start_independent_process([sys.executable, *args])
-    else:
-        started, _pid = QProcess.startDetached(sys.executable, args)
-        if not started:
-            raise RuntimeError("YASB 重新启动失败。")
-
-    if _cli_pipe_handler is not None:
-        _cli_pipe_handler.stop_cli_pipe_server()
-
-    app = QApplication.instance()
-    if isinstance(app, YASBApplication):
-        if app.loop and app.close_event:
-            app.loop.call_soon_threadsafe(app.close_event.set)
-        else:
-            QMetaObject.invokeMethod(app, "quit", Qt.ConnectionType.QueuedConnection)
+    return _request_control(ControlAction.RELOAD)
 
 
 def exit_application(msg: str = "Exiting Application..."):
+    from core.desktop.shutdown import ControlAction
+
     logging.info(msg)
+    return _request_control(ControlAction.EXIT)
+
+
+def _request_control(action, *, reply=None):
+    app = QApplication.instance()
+    if not isinstance(app, YASBApplication) or app.loop is None or app.shutdown_coordinator is None:
+        raise RuntimeError("应用控制入口尚未就绪。")
+    coroutine = app.shutdown_coordinator.request(action, reply=reply)
     try:
-        if _cli_pipe_handler is not None:
-            _cli_pipe_handler.stop_cli_pipe_server()
-
-        app = QApplication.instance()
-        if isinstance(app, YASBApplication):
-            if app.loop and app.close_event:
-                app.loop.call_soon_threadsafe(app.close_event.set)
-            else:  # Should never happen while we use qasync
-                QMetaObject.invokeMethod(app, "quit", Qt.ConnectionType.QueuedConnection)
-    except:
-        os._exit(0)
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if loop is app.loop:
+        return app.loop.create_task(coroutine)
+    return asyncio.run_coroutine_threadsafe(coroutine, app.loop)
 
 
-def process_cli_command(command: str):
+def process_cli_command(command: str, *, reply=None):
     """
     Process CLI commands received from the Named Pipe server.
     Args:
@@ -78,14 +57,21 @@ def process_cli_command(command: str):
         screen_name = command.split("-s", 1)[1].strip()
 
     if base_command == "reload":
-        reload_application("Reloading Application from CLI...")
+        from core.desktop.shutdown import ControlAction
+
+        return _request_control(ControlAction.RELOAD, reply=reply)
 
     elif base_command == "stop":
-        exit_application("Exiting Application from CLI...")
+        from core.desktop.shutdown import ControlAction
+
+        return _request_control(ControlAction.EXIT, reply=reply)
 
     elif base_command in ["show-bar", "hide-bar", "toggle-bar"]:
         action = base_command.split("-")[0]
         EventService().emit_event("handle_bar_cli", action, screen_name)
+
+    elif base_command in ("desktop-new-box", "desktop-arrange"):
+        EventService().emit_event("handle_desktop_cli", base_command)
 
 
 def start_cli_server():
@@ -93,3 +79,10 @@ def start_cli_server():
     handler.start_cli_pipe_server()
     global _cli_pipe_handler
     _cli_pipe_handler = handler
+
+
+def stop_cli_server():
+    global _cli_pipe_handler
+    if _cli_pipe_handler is not None:
+        _cli_pipe_handler.stop_cli_pipe_server()
+        _cli_pipe_handler = None

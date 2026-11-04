@@ -1,6 +1,6 @@
 import os
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 from winrt.windows.networking.connectivity import NetworkInformation
 
@@ -28,15 +28,17 @@ class SystemStatusWidget(ControlCenterWidget):
             self._widget_container_layout.addWidget(label)
             self._status_labels[name] = label
         self.setAccessibleName("Wi-Fi、音量和电量")
-        self._status_timer = QTimer(self)
-        self._status_timer.setInterval(config.update_interval)
-        self._status_timer.timeout.connect(self._update_status)
+        self.timer_interval = config.update_interval
+        self.register_callback("update_status", self._update_status)
+        self.callback_timer = "update_status"
         self._status_ready = True
-        self._status_timer.start()
+        self.start_timer()
+
+    def refresh(self) -> None:
         self._update_status()
 
     def _update_status(self):
-        if not self._status_ready:
+        if not self._status_ready or not self._attached or not self.host_context._visible:
             return
         profile = NetworkInformation.get_internet_connection_profile()
         if profile is None:
@@ -119,12 +121,15 @@ class SystemStatusWidget(ControlCenterWidget):
 
     def _refresh_audio_state(self):
         super()._refresh_audio_state()
-        self._update_status()
+        if self.provider_refresh_allowed():
+            self._update_status()
 
     def _reinitialize_audio(self):
         super()._reinitialize_audio()
-        self._update_status()
+        if self.provider_refresh_allowed():
+            self._update_status()
 
     def _reinitialize_microphone(self):
         super()._reinitialize_microphone()
-        self._update_status()
+        if self.provider_refresh_allowed():
+            self._update_status()

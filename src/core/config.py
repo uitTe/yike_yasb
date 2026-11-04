@@ -1,9 +1,11 @@
+import asyncio
 import logging
 import os
 import re
 import sys
 from os import path
-from typing import Any, cast
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 from xml.dom import SyntaxErr
 
 from pydantic import ValidationError
@@ -15,7 +17,11 @@ from core.utils.alert_dialog import raise_info_alert
 from core.utils.css_processor import CSSProcessor
 from core.utils.validation_errors import format_pydantic_errors_to_yaml
 from core.validation.config import YasbConfig
+from core.validation.desktop import DesktopConfig, validate_runtime
 from settings import DEFAULT_CONFIG_DIRECTORY, DEFAULT_CONFIG_FILENAME, DEFAULT_STYLES_FILENAME, GITHUB_URL
+
+if TYPE_CHECKING:
+    from core.ui.config_transaction import ConfigCommit
 
 HOME_CONFIGURATION_DIR = DEFAULT_CONFIG_DIRECTORY
 HOME_STYLES_PATH = path.normpath(path.join(HOME_CONFIGURATION_DIR, DEFAULT_STYLES_FILENAME))
@@ -69,8 +75,11 @@ def get_config(show_error_dialog: bool = False) -> YasbConfig | None:
     config_path = get_config_path()
 
     try:
-        with open(config_path, encoding="utf-8") as yaml_stream:
-            config = safe_load(yaml_stream)
+        from core.ui.config_transaction import ConfigTransaction
+        from core.ui.config_worker import run_config_action
+
+        committed = run_config_action(lambda: ConfigTransaction(Path(config_path).parent).read())
+        config = safe_load(committed.config)
 
         try:
             # Parse environment variables in raw config
@@ -105,6 +114,37 @@ def get_config(show_error_dialog: bool = False) -> YasbConfig | None:
         logging.error("The file '%s' could not be read. Do you have read/write permissions?", config_path)
 
 
+def get_desktop_config() -> DesktopConfig:
+    from core.ui.config_transaction import ConfigTransaction
+    from core.ui.config_worker import run_config_action
+
+    committed = run_config_action(lambda: ConfigTransaction(Path(get_config_dir())).read())
+    return DesktopConfig.model_validate(parse_env(safe_load(committed.desktop)))
+
+
+def get_runtime_config() -> tuple[YasbConfig, DesktopConfig]:
+    from core.ui.config_transaction import ConfigTransaction
+    from core.ui.config_worker import run_config_action
+
+    committed = run_config_action(lambda: ConfigTransaction(Path(get_config_dir())).read())
+    return _runtime_models(committed)
+
+
+async def get_runtime_config_async() -> tuple[YasbConfig, DesktopConfig]:
+    from core.ui.config_transaction import ConfigTransaction
+
+    transaction = ConfigTransaction(Path(get_config_dir()))
+    committed = await asyncio.to_thread(transaction.read)
+    return _runtime_models(committed)
+
+
+def _runtime_models(committed: ConfigCommit) -> tuple[YasbConfig, DesktopConfig]:
+    config = YasbConfig.model_validate(parse_env(safe_load(committed.config)))
+    desktop = DesktopConfig.model_validate(parse_env(safe_load(committed.desktop)))
+    validate_runtime(config, desktop)
+    return config, desktop
+
+
 def get_stylesheet(show_error_dialog: bool = False) -> str | None:
     styles_path = get_stylesheet_path()
     try:
@@ -137,9 +177,8 @@ def get_config_and_stylesheet() -> tuple[YasbConfig, str]:
         error_msg = "Program config file could not be loaded. Exiting Application."
     elif not stylesheet:
         error_msg = "Program stylesheet could not be loaded. Exiting Application."
-    elif not config.bars:
-        error_msg = "No bars have been configured. Please edit the config to add a status bar."
     else:
+        validate_runtime(config, get_desktop_config())
         return config, stylesheet
 
     if error_msg:

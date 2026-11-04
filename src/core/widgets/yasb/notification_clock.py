@@ -75,7 +75,7 @@ class NotificationClockWidget(ClockWidget):
         EventService().register_event("WindowsNotificationUpdate", self.notification_update)
         self.notification_update.connect(self._on_notification_update)
         self._notification_service = NotificationService.instance()
-        self._notification_service.changed.connect(self._on_snapshot)
+        self.connect_provider(self._notification_service.changed, self._on_snapshot)
         self._notification_service.refresh()
 
     def _on_notification_update(self, count: int):

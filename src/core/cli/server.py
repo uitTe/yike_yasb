@@ -3,17 +3,24 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import Future
 
-from core.cli.pipe import BUFSIZE, CLI_SERVER_PIPE_NAME, LOG_SERVER_PIPE_NAME, read_message, write_message
+from core.cli.pipe import (
+    BUFSIZE,
+    CLI_SERVER_PIPE_NAME,
+    LOG_SERVER_PIPE_NAME,
+    connect_pipe,
+    read_message,
+    read_pipe,
+    write_message,
+    write_pipe,
+)
 from core.log import CLI_LOG_DATETIME, CLI_LOG_FORMAT, ColoredFormatter
 from core.utils.win32.bindings.kernel32 import (
     CloseHandle,
-    ConnectNamedPipe,
     CreateNamedPipe,
     DisconnectNamedPipe,
     GetLastError,
-    ReadFile,
-    WriteFile,
 )
 from core.utils.win32.constants import (
     FILE_FLAG_OVERLAPPED,
@@ -31,9 +38,10 @@ logger = logging.getLogger("cli_server")
 class PipeLogHandler(logging.Handler):
     """Custom logging handler to write log messages to a pipe"""
 
-    def __init__(self, pipe_handle: int):
+    def __init__(self, pipe_handle: int, stop_event):
         super().__init__()
         self.pipe_handle = pipe_handle
+        self.stop_event = stop_event
 
     def emit(self, record: logging.LogRecord):
         """Emit a log record to the pipe"""
@@ -41,7 +49,7 @@ class PipeLogHandler(logging.Handler):
         try:
             fmt = self.format(record)
             msg = json.dumps({"type": "DATA", "data": fmt}).encode("utf-8") + b"\0"
-            success = WriteFile(self.pipe_handle, msg)
+            success = write_pipe(self.pipe_handle, msg, self.stop_event)
             if not success:
                 print(f"PipeLogHandler emit failed. Err: {GetLastError()}")
         except OSError as e:
@@ -58,6 +66,9 @@ class LogPipeServer:
         self.stop_event = threading.Event()
         self.log_pipe_handle: int | None = None
         self.server_thread = None
+        self.error = None
+        self._handle = None
+        self._ready = threading.Event()
 
     def start(self):
         """Start the logging pipe server"""
@@ -65,17 +76,37 @@ class LogPipeServer:
         self.server_thread = threading.Thread(target=self._run_server, daemon=True)
         self.server_thread.name = "LogPipeServer"
         self.server_thread.start()
+        if not self._ready.wait(5):
+            raise TimeoutError("日志管道尚未完成启动。")
+        if self.error is not None:
+            raise RuntimeError("日志管道启动失败。") from self.error
         logger.info("Log pipe server started")
 
     def stop(self):
         """Stop the logging pipe server"""
         self.stop_event.set()
         if self.server_thread and self.server_thread.is_alive():
-            self.server_thread.join(timeout=0.1)
-            self.stop_event.clear()
+            self.server_thread.join(timeout=5)
+            if self.server_thread.is_alive():
+                raise TimeoutError("日志管道线程尚未结束。")
         logger.info("Log pipe server stopped")
+        if self.error is not None:
+            raise RuntimeError("日志管道线程异常结束。") from self.error
 
     def _run_server(self):
+        try:
+            self._serve()
+        except BaseException as error:
+            self.error = error
+            self._ready.set()
+            raise
+        finally:
+            if self._handle is not None:
+                DisconnectNamedPipe(self._handle)
+                CloseHandle(self._handle)
+                self._handle = None
+
+    def _serve(self):
         """Run the logging pipe server loop"""
         while not self.stop_event.is_set():
             # Create a new pipe
@@ -92,36 +123,35 @@ class LogPipeServer:
 
             # Check the handle
             if handle == INVALID_HANDLE_VALUE:
-                logger.error("Log pipe server failed to create handle. Err: %s", GetLastError())
-                time.sleep(1)
-                continue
+                raise OSError(GetLastError(), "日志管道创建失败。")
+            self._handle = handle
+            self._ready.set()
 
             # Wait for a client to connect
-            if not ConnectNamedPipe(handle):
-                logger.error("Log pipe server failed to connect. Err: %s", GetLastError())
+            if not connect_pipe(handle, self.stop_event):
                 DisconnectNamedPipe(handle)
                 CloseHandle(handle)
-                time.sleep(0.1)
-                continue
+                self._handle = None
+                break
 
             logger.debug("Log pipe server client connected")
 
             root_logger = logging.getLogger()
-            handler = PipeLogHandler(handle)
+            handler = PipeLogHandler(handle, self.stop_event)
             handler.setLevel(root_logger.handlers[0].level if root_logger.handlers else logging.INFO)
             formatter = ColoredFormatter(CLI_LOG_FORMAT, datefmt=CLI_LOG_DATETIME)
             handler.setFormatter(formatter)
             root_logger.addHandler(handler)
 
             while True:
-                msg = read_message(handle)
+                msg = read_message(handle, stop_event=self.stop_event)
                 if msg is None:
                     logger.info("Client disconnected or read error. Err: %s", GetLastError())
                     time.sleep(0.1)
                     break
 
                 if msg and msg.get("type") == "PING":
-                    if not write_message(handle, {"type": "PONG"}):
+                    if not write_message(handle, {"type": "PONG"}, stop_event=self.stop_event):
                         logger.error("Write pong failed. Err: %s", GetLastError())
                         time.sleep(0.1)
                         break
@@ -129,6 +159,7 @@ class LogPipeServer:
 
             DisconnectNamedPipe(handle)
             CloseHandle(handle)
+            self._handle = None
             root_logger.removeHandler(handler)
             logger.debug("Log pipe server client disconnected")
 
@@ -139,7 +170,7 @@ class CliPipeHandler:
     Creates a server that listens for commands and executes them via the provided callback.
     """
 
-    def __init__(self, cli_command: Callable[[str], None]):
+    def __init__(self, cli_command: Callable[..., object]):
         """
         Initialize the pipe handler.
 
@@ -148,6 +179,9 @@ class CliPipeHandler:
         """
         self.cli_command = cli_command
         self.server_thread = None
+        self.error = None
+        self._handle = None
+        self._ready = threading.Event()
         self.stop_event = threading.Event()
         self.log_server = LogPipeServer()
 
@@ -160,20 +194,37 @@ class CliPipeHandler:
         self.server_thread.name = "CLIPipeServer"
         self.server_thread.start()
         self.log_server.start()
+        if not self._ready.wait(5):
+            raise TimeoutError("CLI 管道尚未完成启动。")
+        if self.error is not None:
+            raise RuntimeError("CLI 管道启动失败。") from self.error
 
     def stop_cli_pipe_server(self):
-        """
-        Stop the Named Pipe server cleanly without blocking.
-        """
-        try:
-            self.stop_event.set()
-            self.log_server.stop()
-
-            logger.debug("CLI server stopped")
-        except Exception as e:
-            logger.error("Error stopping CLI server: %s", e)
+        """等待管道及日志线程退出，并核对实际线程结果。"""
+        self.stop_event.set()
+        self.log_server.stop()
+        if self.server_thread is not None:
+            self.server_thread.join(timeout=5)
+            if self.server_thread.is_alive():
+                raise TimeoutError("CLI 管道线程尚未结束。")
+        logger.debug("CLI server stopped")
+        if self.error is not None:
+            raise RuntimeError("CLI 管道线程异常结束。") from self.error
 
     def _run_server(self):
+        try:
+            self._serve()
+        except BaseException as error:
+            self.error = error
+            self._ready.set()
+            raise
+        finally:
+            if self._handle is not None:
+                DisconnectNamedPipe(self._handle)
+                CloseHandle(self._handle)
+                self._handle = None
+
+    def _serve(self):
         """Internal method to run the server loop"""
         logger.info("CLI server started v%s", CLI_VERSION)
 
@@ -189,25 +240,25 @@ class CliPipeHandler:
                 None,
             )
             if handle == INVALID_HANDLE_VALUE:
-                logger.error("CLI pipe server failed to create handle. Err: %s", GetLastError())
-                time.sleep(1)
-                continue
+                raise OSError(GetLastError(), "CLI 管道创建失败。")
+            self._handle = handle
+            self._ready.set()
 
             # Wait for a client to connect
-            if not ConnectNamedPipe(handle):
-                logger.error("Cli handler server failed to connect")
+            if not connect_pipe(handle, self.stop_event):
                 DisconnectNamedPipe(handle)
                 CloseHandle(handle)
-                time.sleep(0.1)
-                continue
+                self._handle = None
+                break
 
             self._handle_client_connection(handle)
             DisconnectNamedPipe(handle)
             CloseHandle(handle)
+            self._handle = None
 
     def _handle_client_connection(self, pipe: int):
         """Handle a client connection and process commands"""
-        success, data = ReadFile(pipe, 64 * 1024)
+        success, data = read_pipe(pipe, self.stop_event)
         if not success or len(data) == 0:
             logger.info("CLI client disconnected or read error. Err: %s", GetLastError())
             return None
@@ -218,45 +269,24 @@ class CliPipeHandler:
 
         logger.info("CLI server received command: %s", full_command)
 
-        if command in ["stop", "reload", "show-bar", "hide-bar", "toggle-bar"]:
-            success = WriteFile(pipe, b"ACK")
+        if command in ("stop", "reload"):
+            reply, delivered = Future(), threading.Event()
+            self.cli_command(full_command, reply=(reply, delivered))
+            try:
+                response = reply.result()
+                if not write_pipe(pipe, json.dumps(response).encode(), self.stop_event):
+                    raise OSError("CLI 控制结果发送失败。")
+                if response.get("error") is None:
+                    self.stop_event.set()
+            finally:
+                delivered.set()
+        elif command in ["show-bar", "hide-bar", "toggle-bar", "desktop-new-box", "desktop-arrange"]:
+            success = write_pipe(pipe, b"ACK", self.stop_event)
             if not success:
                 logger.error("Write ACK failed. Err: %s", GetLastError())
                 return None
 
-            # Ensure we restart the pipe server if it's a reload command
-            if command == "reload":
-                restart_thread = threading.Thread(target=self._restart_pipe_server)
-                restart_thread.daemon = True
-                restart_thread.start()
-
             # Execute command
             self.cli_command(full_command)
         else:
-            WriteFile(pipe, b"CLI Unknown Command")
-
-    def _restart_pipe_server(self):
-        """Restart the pipe server after a brief delay to ensure continuity"""
-        try:
-            # Wait a moment for the reload to begin
-            time.sleep(0.5)
-
-            # Stop existing server if running
-            if self.server_thread and self.server_thread.is_alive():
-                old_thread = self.server_thread
-                self.stop_event.set()
-                old_thread.join(timeout=1.0)
-
-            # Stop the log server as well
-            self.log_server.stop()
-
-            # Start a new server
-            self.stop_event.clear()
-            self.server_thread = threading.Thread(target=self._run_server, daemon=True)
-            self.server_thread.start()
-
-            # Start a new log server
-            self.log_server.start()
-
-        except Exception as e:
-            logger.error("Failed to restart cli server: %s", e)
+            write_pipe(pipe, b"CLI Unknown Command", self.stop_event)

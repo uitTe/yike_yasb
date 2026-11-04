@@ -34,6 +34,13 @@ gdi32.DeleteObject.restype = BOOL
 gdi32.AddFontResourceExW.argtypes = [LPCWSTR, DWORD, LPVOID]
 gdi32.AddFontResourceExW.restype = c_int
 
+gdi32.CreateRectRgn.argtypes = [c_int, c_int, c_int, c_int]
+gdi32.CreateRectRgn.restype = HANDLE
+gdi32.CreateRoundRectRgn.argtypes = [c_int, c_int, c_int, c_int, c_int, c_int]
+gdi32.CreateRoundRectRgn.restype = HANDLE
+gdi32.CombineRgn.argtypes = [HANDLE, HANDLE, HANDLE, c_int]
+gdi32.CombineRgn.restype = c_int
+
 
 def GetDIBits(
     hdc: int,

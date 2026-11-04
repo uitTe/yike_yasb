@@ -2,7 +2,6 @@ import logging
 import os
 
 import winrt.windows.ui.viewmanagement as viewmanagement
-from PyQt6.QtWidgets import QApplication
 
 from settings import DEFAULT_CONFIG_DIRECTORY
 
@@ -57,10 +56,6 @@ class SystemColorsService:
         if self._token is None:
             self._token = self._settings.add_color_values_changed(self._on_color_values_changed)
             logger.info("System Colors Service started.")
-
-            app_inst = QApplication.instance()
-            if app_inst:
-                app_inst.aboutToQuit.connect(self.stop)
 
     def stop(self):
         if self._token is not None:

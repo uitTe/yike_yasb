@@ -7,8 +7,10 @@
 How it works: docs/Writing-Widget.md, section 10.
 """
 
+import asyncio
 import itertools
 import logging
+import os
 import queue
 import threading
 from collections import OrderedDict
@@ -20,12 +22,12 @@ from enum import IntEnum
 from typing import ClassVar, NamedTuple
 
 from PIL import Image
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import QApplication
 
 from core.utils.icons.sources import AppIcon, FileIcon, IconSource, ProcessIcon, WindowIcon, load_icon
-from core.utils.win32.bindings.ole32 import CoInitialize
+from core.utils.win32.bindings.ole32 import CoInitialize, CoUninitialize
 from core.utils.win32.bindings.user32 import GetClassName, GetWindowThreadProcessId, InternalGetWindowText, IsWindow
 from core.utils.win32.utils import get_process_path
 
@@ -86,13 +88,16 @@ class IconService(QObject):
         self._request_numbers = itertools.count()
         # keys widgets asked for (not just preloaded), never evicted
         self._shown: set[_Key] = set()
+        self._references: dict[_Key, int] = {}
         # an icons_changed is already on its way, don't send another
         self._change_pending = False
         # transparent placeholders by (size, dpr)
         self._blank_pixmaps: dict[tuple[int, float], QPixmap] = {}
         self._icon_loaded.connect(self._on_icon_loaded)
 
-        threading.Thread(target=self._run_icon_thread, daemon=True, name="IconService").start()
+        self._stopping = False
+        self._thread = threading.Thread(target=self._run_icon_thread, daemon=True, name="IconService")
+        self._thread.start()
 
         app = QApplication.instance()
         if app is not None:
@@ -139,6 +144,24 @@ class IconService(QObject):
             icon.pixmaps[dpr] = pixmap
         return pixmap
 
+    def acquire(self, source: IconSource, size: int, dpr: float) -> None:
+        key = _Key(source, int(size * dpr), False)
+        with self._lock:
+            self._references[key] = self._references.get(key, 0) + 1
+            self._shown.add(key)
+
+    def release(self, source: IconSource, size: int, dpr: float) -> None:
+        key = _Key(source, int(size * dpr), False)
+        with self._lock:
+            count = self._references.get(key, 0)
+            if count <= 0:
+                raise RuntimeError("图标引用已经释放。")
+            if count == 1:
+                del self._references[key]
+                self._shown.discard(key)
+            else:
+                self._references[key] = count - 1
+
     def _blank_pixmap(self, physical: int, dpr: float) -> QPixmap:
         pixmap = self._blank_pixmaps.get((physical, dpr))
         if pixmap is None:
@@ -172,6 +195,12 @@ class IconService(QObject):
 
     def _run_icon_thread(self) -> None:
         CoInitialize()
+        try:
+            self._consume_icons()
+        finally:
+            CoUninitialize()
+
+    def _consume_icons(self) -> None:
         while (key := self._load_queue.get()[2]) is not None:
             with self._lock:
                 if key not in self._waiting:
@@ -226,7 +255,29 @@ class IconService(QObject):
         self._shown.discard(key)
 
     def _stop(self) -> None:
-        self._load_queue.put((-1, next(self._request_numbers), None))
+        with self._lock:
+            if not self._stopping:
+                self._stopping = True
+                self._load_queue.put((-1, next(self._request_numbers), None))
+        self._thread.join(timeout=5)
+        if self._thread.is_alive():
+            raise TimeoutError("图标读取线程尚未结束。")
+
+    async def stop_async(self) -> None:
+        if QThread.currentThread() != self.thread():
+            raise RuntimeError("图标缓存必须在所属 UI 线程释放。")
+        await asyncio.to_thread(self._stop)
+        with self._lock:
+            if self._references:
+                raise RuntimeError("图标缓存仍有未释放的组件引用。")
+            self._cache.clear()
+            self._blank_pixmaps.clear()
+            self._shown.clear()
+            self._waiting.clear()
+            self._cache_bytes = 0
+        if IconService._instance is self:
+            IconService._instance = None
+        self.deleteLater()
 
 
 def _load(key: _Key) -> _Icon | None:
@@ -246,6 +297,14 @@ def _owner_and_title(source: IconSource) -> tuple[object, str | None]:
             return pid.value, title
         case ProcessIcon(pid):
             return get_process_path(pid), None
+        case FileIcon(path):
+            if path.casefold().startswith("shell:"):
+                return path, None
+            try:
+                stat = os.stat(path, follow_symlinks=False)
+            except FileNotFoundError:
+                return None, "文件已不存在"
+            return (stat.st_mtime_ns, stat.st_size), None
         case _:
             return None, None
 

@@ -10,6 +10,7 @@ from ctypes import (
     c_char,
     c_int,
     c_long,
+    c_longlong,
     c_size_t,
     c_ulonglong,
     c_void_p,
@@ -57,6 +58,17 @@ kernel32 = WinDLL("kernel32", use_last_error=True)
 
 kernel32.OpenProcess.argtypes = [DWORD, BOOL, DWORD]
 kernel32.OpenProcess.restype = HANDLE
+
+kernel32.ProcessIdToSessionId.argtypes = [DWORD, LPDWORD]
+kernel32.ProcessIdToSessionId.restype = BOOL
+kernel32.GetNamedPipeClientProcessId.argtypes = [HANDLE, LPDWORD]
+kernel32.GetNamedPipeClientProcessId.restype = BOOL
+kernel32.GetNamedPipeServerProcessId.argtypes = [HANDLE, LPDWORD]
+kernel32.GetNamedPipeServerProcessId.restype = BOOL
+kernel32.LockFileEx.argtypes = [HANDLE, DWORD, DWORD, DWORD, DWORD, POINTER(OVERLAPPED)]
+kernel32.LockFileEx.restype = BOOL
+kernel32.UnlockFileEx.argtypes = [HANDLE, DWORD, DWORD, DWORD, POINTER(OVERLAPPED)]
+kernel32.UnlockFileEx.restype = BOOL
 
 kernel32.QueryFullProcessImageNameW.argtypes = [HANDLE, DWORD, LPWSTR, LPDWORD]
 kernel32.QueryFullProcessImageNameW.restype = BOOL
@@ -310,6 +322,36 @@ kernel32.GetDiskFreeSpaceExW.restype = BOOL
 
 kernel32.GetVolumeInformationW.argtypes = [LPCWSTR, LPWSTR, DWORD, LPDWORD, LPDWORD, LPDWORD, LPWSTR, DWORD]
 kernel32.GetVolumeInformationW.restype = BOOL
+
+# 桌面文件与事务协议使用的句柄接口。
+kernel32.GetFileInformationByHandleEx.argtypes = [HANDLE, c_int, LPVOID, DWORD]
+kernel32.GetFileInformationByHandleEx.restype = BOOL
+kernel32.SetFileInformationByHandle.argtypes = [HANDLE, c_int, LPVOID, DWORD]
+kernel32.SetFileInformationByHandle.restype = BOOL
+kernel32.GetFinalPathNameByHandleW.argtypes = [HANDLE, LPWSTR, DWORD, DWORD]
+kernel32.GetFinalPathNameByHandleW.restype = DWORD
+kernel32.OpenFileById.argtypes = [HANDLE, LPVOID, DWORD, DWORD, LPVOID, DWORD]
+kernel32.OpenFileById.restype = HANDLE
+kernel32.FlushFileBuffers.argtypes = [HANDLE]
+kernel32.FlushFileBuffers.restype = BOOL
+kernel32.ReplaceFileW.argtypes = [LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID]
+kernel32.ReplaceFileW.restype = BOOL
+kernel32.MoveFileExW.argtypes = [LPCWSTR, LPCWSTR, DWORD]
+kernel32.MoveFileExW.restype = BOOL
+kernel32.GetProcessTimes.argtypes = [HANDLE, LPVOID, LPVOID, LPVOID, LPVOID]
+kernel32.GetProcessTimes.restype = BOOL
+kernel32.OpenEventW.argtypes = [DWORD, BOOL, LPCWSTR]
+kernel32.OpenEventW.restype = HANDLE
+kernel32.ReleaseMutex.argtypes = [HANDLE]
+kernel32.ReleaseMutex.restype = BOOL
+kernel32.FindFirstStreamW.argtypes = [LPCWSTR, c_int, LPVOID, DWORD]
+kernel32.FindFirstStreamW.restype = HANDLE
+kernel32.FindNextStreamW.argtypes = [HANDLE, LPVOID]
+kernel32.FindNextStreamW.restype = BOOL
+kernel32.GetVolumePathNameW.argtypes = [LPCWSTR, LPWSTR, DWORD]
+kernel32.GetVolumePathNameW.restype = BOOL
+kernel32.SetFilePointerEx.argtypes = [HANDLE, c_longlong, LPVOID, DWORD]
+kernel32.SetFilePointerEx.restype = BOOL
 
 kernel32.FindFirstFileExW.argtypes = [LPCWSTR, c_int, POINTER(WIN32_FIND_DATAW), c_int, LPVOID, DWORD]
 kernel32.FindFirstFileExW.restype = HANDLE

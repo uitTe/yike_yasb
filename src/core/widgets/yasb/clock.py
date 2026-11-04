@@ -97,21 +97,22 @@ class ClockWidgetSharedState:
         self.timer_active = False
         self._alarms_file = os.path.join(HOME_CONFIGURATION_DIR, "alarms.json")
         self._load_alarms()
+        self._provider_timer = QTimer()
+        self._provider_timer.setInterval(1000)
+        self._provider_timer.timeout.connect(self.on_timer_tick)
 
     def register_widget(self, widget: ClockWidget) -> None:
         """Register a widget instance and start timer if this is first."""
         if widget not in self._widget_instances:
             self._widget_instances.append(widget)
 
-            if len(self._widget_instances) == 1:
-                widget.start_timer()
+            widget.use_provider(self._provider_timer)
+            widget.start_timer()
 
             def update_widget():
-                try:
+                if widget.provider_refresh_allowed():
                     widget.update_label()
                     widget.update_tooltip()
-                except Exception:
-                    pass
 
             QTimer.singleShot(0, update_widget)
 
@@ -119,6 +120,8 @@ class ClockWidgetSharedState:
         """Remove a widget instance from the shared list."""
         if widget in self._widget_instances:
             self._widget_instances.remove(widget)
+        if not self._widget_instances:
+            self._provider_timer.stop()
 
     def on_timer_tick(self):
         """Called on each timer tick: update timer, handle snoozes and alarms."""
@@ -137,14 +140,10 @@ class ClockWidgetSharedState:
 
         now = datetime.now()
         current_time = now.strftime("%H:%M")
-        minute_changed = False
         if self._last_check_minute != current_time:
             self._last_check_minute = current_time
             self._triggered_alarms.clear()
             self._check_alarms()
-            minute_changed = True
-
-        self.notify_all_widgets(update_tooltip=minute_changed)
 
     def _check_alarms(self):
         """Check alarms and trigger any that should fire at the current minute."""
@@ -189,12 +188,10 @@ class ClockWidgetSharedState:
     def notify_all_widgets(self, update_tooltip: bool = False) -> None:
         """Notify all registered widgets to refresh label and optional tooltip."""
         for widget in self._widget_instances[:]:
-            try:
+            if widget._attached and widget.host_context is not None and widget.host_context._visible:
                 widget.update_label()
                 if update_tooltip:
                     widget.update_tooltip()
-            except Exception:
-                pass
 
     def _load_alarms(self):
         """Load alarms from disk into shared state, if the file exists."""
@@ -426,6 +423,7 @@ class ClockWidget(BaseWidget):
 
         self._shared_state = ClockWidgetSharedState()
         self._shared_state.register_widget(self)
+        self.add_disposer(lambda: self._shared_state.unregister_widget(self))
 
         self._next_timezone()
         self.update_label()
@@ -435,7 +433,11 @@ class ClockWidget(BaseWidget):
 
     def _on_timer_tick(self):
         """Forward a timer tick event into the shared state handler."""
-        self._shared_state.on_timer_tick()
+        self.refresh()
+
+    def refresh(self):
+        self.update_label()
+        self.update_tooltip()
 
     def _validate_timezones(self, timezones: list[str] | list[None]) -> list[str | None]:
         """Validate provided timezone strings and return the valid ones."""

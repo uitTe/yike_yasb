@@ -31,6 +31,7 @@ class GlazeWMConfig(CustomBaseModel):
 
 
 class YasbConfig(CustomBaseModel):
+    desktop: Literal["desktop.yaml"] = "desktop.yaml"
     language: Language = "en"
     watch_config: bool = True
     watch_stylesheet: bool = True

@@ -23,6 +23,7 @@ reports/
 
 # 运行数据、凭据与临时文件。
 data/
+src/defaults/config_txn/
 .env
 .env.*
 *.log

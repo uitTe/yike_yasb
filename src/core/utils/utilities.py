@@ -235,6 +235,18 @@ class PopupWidget(QWidget):
         if not parent:
             return
 
+        context = getattr(parent, "host_context", None)
+        if context is not None and context.host_kind == "desktop":
+            anchor = context.popup_anchor()
+            rect, bounds = context.anchor_rect, anchor.bounds
+            x = rect.left() if alignment == "left" else rect.right() - self.width() + 1
+            if alignment == "center":
+                x = rect.center().x() - self.width() // 2
+            y = anchor.point.y() + offset_top if anchor.direction == "down" else anchor.point.y() - self.height() - offset_top
+            self.move(max(bounds.left(), min(x + offset_left, bounds.right() - self.width() + 1)),
+                      max(bounds.top(), min(y, bounds.bottom() - self.height() + 1)))
+            return
+
         widget_global_pos = parent.mapToGlobal(QPoint(offset_left, parent.height() + offset_top))
 
         if direction == "up":

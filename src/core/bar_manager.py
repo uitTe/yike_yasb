@@ -9,7 +9,8 @@ from qt_css_engine import TransitionEngine, extract_rules
 
 from core.bar import Bar
 from core.bar_helper import GlobalState
-from core.config import get_config, get_stylesheet
+from core.config import get_desktop_config, get_runtime_config, get_stylesheet
+from core.desktop.services import SharedServices
 from core.events.service import EventService
 from core.utils.controller import reload_application
 from core.utils.utilities import get_screen_by_name
@@ -24,6 +25,7 @@ from core.utils.win32.hotkeys import (
 from core.utils.win32.taskbar import WindowsTaskbarController
 from core.validation.bar import BarConfig
 from core.validation.config import YasbConfig
+from core.validation.desktop import DesktopConfig
 from core.widgets.services.taskbar.window_manager import get_shared_task_manager
 
 
@@ -31,14 +33,17 @@ class BarManager(QObject):
     styles_modified = pyqtSignal()
     config_modified = pyqtSignal()
 
-    def __init__(self, config: YasbConfig, stylesheet: str):
+    def __init__(self, config: YasbConfig, stylesheet: str, desktop_config: DesktopConfig | None = None):
         super().__init__()
         self.config = config
+        self.desktop_config = desktop_config if desktop_config is not None else get_desktop_config()
         self.stylesheet, self.rules = extract_rules(stylesheet)
-        self.animation_engine = TransitionEngine(self.rules)
+        self.animation_engine = TransitionEngine(self.rules, parent=self)
         GlobalState.set_stylesheet(self.stylesheet)
         GlobalState.set_tooltip_options(self.config.tooltip)
         self.event_service = EventService()
+        self.services = SharedServices(self)
+        self.desktop_manager = None
         self.widget_event_listeners: set[type[QThread]] = set()
         self.bars: list[Bar] = []
         self.config.bars = {n: bar for n, bar in self.config.bars.items() if bar.enabled}
@@ -59,8 +64,8 @@ class BarManager(QObject):
         if not isinstance(app, QApplication):
             raise RuntimeError("BarManager requires a running QApplication")
         self._app = app
+        self.setParent(app)
         self._app.installEventFilter(self.animation_engine)
-        self._app.aboutToQuit.connect(self.stop_listener_threads)
         self._app.screenAdded.connect(self.on_screens_update)
         self._app.screenRemoved.connect(self.on_screens_update)
 
@@ -79,20 +84,22 @@ class BarManager(QObject):
             self.animation_engine.reload_rules(new_rules)
             for bar in self.bars:
                 bar.setStyleSheet(self.stylesheet)
+            if self.desktop_manager is not None:
+                self.desktop_manager.set_stylesheet(self.stylesheet)
 
     @pyqtSlot()
     def on_config_modified(self):
         try:
-            config = get_config(show_error_dialog=True)
+            config, desktop = get_runtime_config()
         except Exception as e:
             logging.error("Error loading config: %s", e)
             return
-        if config and (config != self.config):
+        if config and (config != self.config or desktop != self.desktop_config):
             # Fields that don't trigger a full application reload
             exclude = {"watch_config", "watch_stylesheet"}
 
-            if config.model_dump(exclude=exclude) != self.config.model_dump(exclude=exclude):
-                self.config = config
+            if (config.model_dump(exclude=exclude) != self.config.model_dump(exclude=exclude)
+                    or desktop != self.desktop_config):
                 self._disconnect_reload_signals()
                 reload_application("Reloading Application because of config change.")
             else:
@@ -103,48 +110,37 @@ class BarManager(QObject):
     @pyqtSlot(QScreen)
     def on_screens_update(self, _screen: QScreen) -> None:
         logging.info("Screens updated. Re-initialising all bars.")
+        if self.desktop_manager is not None:
+            self.desktop_manager.begin_stop()
         self._disconnect_reload_signals()
         reload_application("Reloading Application because of screen update.")
 
     def run_listeners_in_threads(self):
-        for listener in self.widget_event_listeners:
-            logging.info("Starting %s...", listener.__name__)
-            thread = listener()
-            thread.start()
-            self._threads[listener] = thread
+        self.services.start()
 
     def stop_listener_threads(self):
+        self._disconnect_reload_signals()
+        self._app.removeEventFilter(self.animation_engine)
         if self._dock_controller is not None:
             self._dock_controller.stop()
             self._dock_controller = None
+        if self._taskbar_controller is not None:
+            self._taskbar_controller.stop()
+            self._taskbar_controller = None
         # Stop hotkey listener first
         if self._hotkey_listener is not None:
             logging.info("Stopping HotkeyListener...")
-            with suppress(Exception):
-                self._hotkey_listener.stop()
-                self._hotkey_listener.wait(1000)
+            self._hotkey_listener.stop()
+            if not self._hotkey_listener.wait(5000):
+                raise TimeoutError("快捷键监听线程尚未结束。")
             self._hotkey_listener = None
             self._hotkey_dispatcher = None
 
-        for listener in self.widget_event_listeners:
-            logging.info("Stopping %s...", listener.__name__)
-            with suppress(KeyError):
-                thread = self._threads[listener]
-                stop = getattr(thread, "stop", None)
-                if callable(stop):
-                    try:
-                        stop()
-                    except Exception as e:
-                        logging.debug("Thread stop() raised for %s: %s", listener.__name__, e)
-                try:
-                    thread.quit()
-                except Exception:
-                    pass
-                thread.wait(1000)
+        self.services.stop()
         self._threads.clear()
         self.widget_event_listeners.clear()
 
-    def initialize_bars(self, init: bool = False) -> None:
+    def initialize_bars(self, init: bool = False, *, start_services: bool = True) -> None:
         self._widget_builder = WidgetBuilder(self.config.widgets)
         primary_screen = QApplication.primaryScreen()
         primary_screen_name = primary_screen.name() if primary_screen else None
@@ -188,6 +184,12 @@ class BarManager(QObject):
                         initialized_screens.add(screen.name())
 
         self._initialized_screens = initialized_screens
+        if start_services:
+            self.start_services()
+
+    def start_services(self) -> None:
+        if self.desktop_manager is not None:
+            self._initialized_screens.update(host.monitor.screen.name() for host in self.desktop_manager.hosts)
         self._collect_keybindings()
         self._start_hotkey_listener()
         self.run_listeners_in_threads()
@@ -201,9 +203,9 @@ class BarManager(QObject):
             if any(not any(bar._widgets.values()) for bar in replacements):
                 raise RuntimeError("接管系统任务栏的底部 Dock 必须加载组件")
             self._taskbar_controller = WindowsTaskbarController(self)
-            self._app.aboutToQuit.connect(self._taskbar_controller.stop)
             self._taskbar_controller.start()
-            self._dock_controller = DockWindowController(replacements, self)
+            self._dock_controller = DockWindowController(
+                replacements, self, desktop_band=self.desktop_manager.band if self.desktop_manager is not None else None)
             self._dock_controller.start()
 
     def _collect_keybindings(self) -> None:
@@ -263,7 +265,7 @@ class BarManager(QObject):
         if not self._collected_keybindings:
             return
 
-        self._hotkey_dispatcher = HotkeyDispatcher()
+        self._hotkey_dispatcher = HotkeyDispatcher(self.services)
         self._hotkey_listener = HotkeyListener(
             self._collected_keybindings,
             self._hotkey_dispatcher,
@@ -277,26 +279,9 @@ class BarManager(QObject):
         bar_id = f"{name}_{screen_name}_{str(uuid.uuid4())[:8]}"
         bar_widgets, widget_event_listeners = self._widget_builder.build_widgets(config.widgets.model_dump())
 
-        # Set screen_name on all widgets and disable duplicate hotkey handlers
-        widgets_with_keybindings = {
-            name
-            for name, cfg in self.config.widgets.items()
-            if isinstance(cfg, dict) and cfg.get("options", {}).get("keybindings")
-        }
         for widget_list in bar_widgets.values():
             for widget in widget_list:
                 widget.screen_name = screen.name()
-                if widget.widget_name in widgets_with_keybindings:
-                    key = (widget.widget_name, screen.name())
-                    if key in self._registered_hotkey_widgets:
-                        widget.hotkey_enabled = False
-                        logging.info(
-                            "%s on screen %s already has hotkey handler registered from another bar.",
-                            widget.widget_name,
-                            screen.name(),
-                        )
-                    else:
-                        self._registered_hotkey_widgets.add(key)
 
         self.widget_event_listeners = self.widget_event_listeners.union(widget_event_listeners)
         self.bars.append(
@@ -308,5 +293,6 @@ class BarManager(QObject):
                 widgets=bar_widgets,
                 config=config,
                 init=init,
+                services=self.services,
             )
         )

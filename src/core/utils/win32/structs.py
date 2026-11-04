@@ -44,6 +44,46 @@ WNDENUMPROC = WINFUNCTYPE(BOOL, HWND, LPARAM)
 HOOKPROC = WINFUNCTYPE(LPARAM, ct.c_int, WPARAM, LPARAM)
 
 
+class FILE_BASIC_INFO(ct.Structure):
+    _fields_ = [("CreationTime", ct.c_longlong), ("LastAccessTime", ct.c_longlong),
+                ("LastWriteTime", ct.c_longlong), ("ChangeTime", ct.c_longlong), ("FileAttributes", DWORD)]
+
+
+class FILE_STANDARD_INFO(ct.Structure):
+    _fields_ = [("AllocationSize", ct.c_longlong), ("EndOfFile", ct.c_longlong),
+                ("NumberOfLinks", DWORD), ("DeletePending", BYTE), ("Directory", BYTE)]
+
+
+class FILE_ID_INFO(ct.Structure):
+    _fields_ = [("VolumeSerialNumber", c_ulonglong), ("FileId", BYTE * 16)]
+
+
+class FILE_RENAME_INFO(ct.Structure):
+    _fields_ = [("ReplaceIfExists", BYTE), ("RootDirectory", HANDLE), ("FileNameLength", DWORD),
+                ("FileName", WCHAR * 1)]
+
+
+class FILE_DISPOSITION_INFO(ct.Structure):
+    _fields_ = [("DeleteFile", BYTE)]
+
+
+class FILE_DISPOSITION_INFO_EX(ct.Structure):
+    _fields_ = [("Flags", DWORD)]
+
+
+class FILE_ID_UNION(ct.Union):
+    _fields_ = [("FileId", ct.c_longlong), ("ObjectId", BYTE * 16), ("ExtendedFileId", BYTE * 16)]
+
+
+class FILE_ID_DESCRIPTOR(ct.Structure):
+    _anonymous_ = ("Identifier",)
+    _fields_ = [("dwSize", DWORD), ("Type", ct.c_int), ("Identifier", FILE_ID_UNION)]
+
+
+class WIN32_FIND_STREAM_DATA(ct.Structure):
+    _fields_ = [("StreamSize", ct.c_longlong), ("cStreamName", WCHAR * 296)]
+
+
 class KBDLLHOOKSTRUCT(ct.Structure):
     _fields_ = [
         ("vkCode", DWORD),
@@ -536,6 +576,7 @@ class DISPLAY_DEVICEW(ct.Structure):
 
 
 class DWM_THUMBNAIL_PROPERTIES(ct.Structure):
+    _pack_ = 1
     _fields_ = [
         ("dwFlags", UINT),
         ("rcDestination", RECT),

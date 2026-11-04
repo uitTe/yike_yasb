@@ -7,6 +7,7 @@ constants follow the same rule.
 
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+from pathlib import Path
 from types import MappingProxyType
 
 
@@ -44,6 +45,26 @@ def _map(**fields: str | Offset | None) -> FieldMap:
 
 
 STRUCTS: dict[str, Sdk | Vendored] = {
+    "core.desktop.shell.appearance.HDITEM": Sdk("HDITEMW", _map(
+        width="cxy", text="pszText", bitmap="hbm", capacity="cchTextMax", format="fmt", param="lParam",
+        image="iImage", order="iOrder", filter="pvFilter")),
+    "core.desktop.shell.appearance.LVHITTESTINFO": Sdk(fields=_map(
+        point="pt", item="iItem", subitem="iSubItem", group="iGroup")),
+    "core.desktop.shell.appearance.NMCUSTOMDRAW": Sdk(fields=_map(
+        stage="dwDrawStage", rect="rc", item="dwItemSpec", state="uItemState", param="lItemlParam")),
+    "core.desktop.shell.appearance.NMLVCUSTOMDRAW": Sdk(fields=_map(
+        draw="nmcd", text="clrText", background="clrTextBk", subitem="iSubItem", item_type="dwItemType",
+        face="clrFace", effect="iIconEffect", phase="iIconPhase", part="iPartId", state="iStateId",
+        text_rect="rcText", align="uAlign")),
+    "core.desktop.shell.appearance.TRACKMOUSEEVENT": Sdk(fields=_map(
+        size="cbSize", flags="dwFlags", window="hwndTrack", hover="dwHoverTime")),
+    "core.desktop.shell.appearance.WINDOWPOS": Sdk(fields=_map(
+        window="hwnd", after="hwndInsertAfter", width="cx", height="cy")),
+    "core.desktop.shell.native_filter.Header": Vendored("Header"),
+    "core.desktop.shell.view.LVTILEVIEWINFO": Sdk(fields=_map(
+        size="cbSize", mask="dwMask", flags="dwFlags", tile="sizeTile", lines="cLines", margin="rcLabelMargin")),
+    "core.utils.win32.structs.FILE_ID_DESCRIPTOR": Sdk(fields=_map(Identifier=Offset("FileId"))),
+    "core.utils.win32.structs.FILE_ID_UNION": Vendored("YASB_FILE_ID_UNION"),
     "core.utils.win32.structs.MSG": Sdk(fields=_map(pt_x="pt.x", pt_y="pt.y")),
     "core.utils.win32.structs.WNDCLASS": Sdk("WNDCLASSW"),
     "core.utils.win32.structs.PROCESSENTRY32": Sdk("PROCESSENTRY32W"),
@@ -76,7 +97,14 @@ STRUCTS: dict[str, Sdk | Vendored] = {
 # C declarations for the types above that no SDK header declares. Copy them from the header that
 # defines them where one exists, so the test compares the ctypes code against the vendor and not
 # against a second hand-written guess.
-VENDORED_DECLARATIONS = r"""
+_DESKTOP_PROTOCOL = Path(__file__).resolve().parents[2] / "src/core/desktop/native/desktop_filter_protocol.h"
+VENDORED_DECLARATIONS = f'#include "{_DESKTOP_PROTOCOL.as_posix()}"\n' + r"""
+// 成员类型直接取自 SDK 的匿名联合体。
+union YASB_FILE_ID_UNION {
+    decltype(FILE_ID_DESCRIPTOR{}.FileId) FileId;
+    decltype(FILE_ID_DESCRIPTOR{}.ObjectId) ObjectId;
+    decltype(FILE_ID_DESCRIPTOR{}.ExtendedFileId) ExtendedFileId;
+};
 // Undocumented user32 SetWindowCompositionAttribute payload.
 struct ACCENTPOLICY { DWORD AccentState; DWORD AccentFlags; DWORD GradientColor; DWORD AnimationId; };
 struct WINDOWCOMPOSITIONATTRIBDATA { int Attribute; PVOID Data; SIZE_T SizeOfData; };

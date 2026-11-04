@@ -50,12 +50,13 @@ class ControlCenterWidget(BaseWidget):
             BrightnessService.instance() if sliders.show and sliders.brightness.show_slider else None
         )
         if self._brightness_service is not None:
-            self._brightness_service.brightness_changed.connect(self._on_brightness_service_changed)
+            self.connect_provider(self._brightness_service.brightness_changed, self._on_brightness_service_changed)
 
         self._output_service: AudioOutputService | None = None
         if (sliders.show and sliders.volume.show_slider) or "toggle_mute" in action_ids:
             output_service = AudioOutputService()
             output_service.register_widget(self)
+            self.add_disposer(lambda: output_service.unregister_widget(self))
             self.destroyed.connect(lambda: output_service.unregister_widget(self))
             self._output_service = output_service
 
@@ -63,6 +64,7 @@ class ControlCenterWidget(BaseWidget):
         if (sliders.show and sliders.microphone.show_slider) or "toggle_mic_mute" in action_ids:
             input_service = AudioInputService()
             input_service.register_widget(self)
+            self.add_disposer(lambda: input_service.unregister_widget(self))
             self.destroyed.connect(lambda: input_service.unregister_widget(self))
             self._input_service = input_service
 

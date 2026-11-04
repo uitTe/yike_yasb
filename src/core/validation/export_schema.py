@@ -9,6 +9,7 @@ from pydantic import BaseModel, create_model
 # Add src to sys.path to allow imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 from core.validation.config import YasbConfig
+from core.validation.desktop import DesktopConfig
 from core.widgets.registry import WIDGET_REGISTRY
 
 
@@ -88,6 +89,10 @@ def export_schema():
     # save the schema to a file
     with open("schema.json", "w") as f:
         json.dump(schema, f, indent=2)
+
+    # 独立桌面配置使用自己的根模型和引用定义。
+    with open("desktop.schema.json", "w", encoding="utf-8") as f:
+        json.dump(DesktopConfig.model_json_schema(), f, indent=2, ensure_ascii=False)
 
 
 if __name__ == "__main__":

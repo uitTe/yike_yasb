@@ -2,7 +2,7 @@
 
 适用于 Windows 10 与 Windows 11 的状态栏，使用 Python 与 PyQt6 编写，基于 [amnweb/yasb](https://github.com/amnweb/yasb) 修改。
 
-本项目提供简体中文界面、顶部窗口标签、底部 Dock、可视化配置页面、Codex 用量统计和天气位置设置。
+本项目提供简体中文界面、顶部窗口标签、底部 Dock、桌面整理、可视化配置页面、Codex 用量统计和天气位置设置。
 
 ## 项目功能
 
@@ -13,11 +13,24 @@
 | 顶部状态栏 | 每个运行窗口对应一个标签，支持切换、最小化、关闭及超出可用宽度时滚动；顶部栏可以折叠 |
 | 底部 Dock | 读取 Windows 固定应用，支持拖动排序、取消固定、开始菜单入口及多显示器共享顺序 |
 | 系统任务栏 | Dock 接管系统任务栏，独立进程在程序退出后恢复任务栏状态 |
+| 桌面整理 | 按类型把桌面项目显示在盒子中，支持新建、解散、改名、拖动、八个方向缩放，以及列表和平铺视图切换；布局和视图选择自动保存 |
 | 可视化配置 | 独立配置窗口，支持组件搜索、添加、移除和必要输入设置；保存时校验配置并保留 YAML 注释 |
 | 界面语言 | 简体中文与英文切换，涵盖菜单、组件、配置窗口及 Qt 原生控件 |
 | 窗口行为 | 包含 Codex 窗口恢复、窗口显示顺序、多显示器、Win+D 和标签溢出相关修改 |
 
 默认配置包含顶部状态栏与底部 Dock，读取程序目录的 `defaults` 文件夹，保存配置和样式后自动重新加载。
+
+## 桌面整理
+
+在配置页面的“桌面整理”中启用功能，通过托盘菜单或桌面空白处的右键菜单选择“新建盒子”和“整理桌面”。Windows 11 的桌面菜单入口位于“显示更多选项”。
+
+- 按程序与快捷方式、文档、图片与媒体、文件夹和其他类型分类，也可新建空盒子并手动拖入桌面项目。
+- 拖动标题移动盒子，拖动边缘或四个角调整尺寸；标题右键菜单提供重命名、解散和视图切换。
+- 列表视图显示文件名称、大小和类型；平铺视图采用紧凑排列，长名称显示省略号，悬停显示完整名称。
+- 盒子中收纳的项目只在盒子内显示，文件继续保留原来的位置。打开、右键菜单、复制、剪切、粘贴、删除和文件拖放使用 Windows Shell 原生能力。
+- 每个盒子的名称、位置、尺寸、显示归属和视图选择自动保存。关闭功能、解散盒子或程序退出时，相关项目恢复原桌面显示；宿主异常终止后也会恢复。
+
+盒子外的桌面图标、壁纸、框选、跨屏拖动和原生菜单继续由 Explorer 管理。详细操作与数据位置见[桌面整理说明](docs/Desktop-Host.md)。
 
 ## 运行环境
 
@@ -33,13 +46,18 @@
 
 ## 源码运行
 
+源码目录及桌面整理数据目录使用 D 盘。安装 Visual Studio Build Tools 的 C++ 编译工具及 Windows SDK 后，先编译原生桌面显示模块，再启动程序。
+
 ```powershell
 git clone https://github.com/uitTe/yike_yasb.git
 cd yike_yasb
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+& .\src\core\desktop\native\build.ps1
 .\.venv\Scripts\python.exe src/main.py
 ```
+
+ARM64 环境编译原生模块时，给 `build.ps1` 添加 `-Architecture arm64`。
 
 使用 Codex 用量组件时，需要安装 Codex 并完成自己的账户登录。配置页面中的 Codex 程序路径可以填写可执行文件的完整路径。
 
@@ -48,15 +66,19 @@ python -m venv .venv
 | 文件 | 用途 |
 | --- | --- |
 | [config.yaml](src/defaults/config.yaml) | 状态栏、Dock、组件及语言配置 |
+| [desktop.yaml](src/defaults/desktop.yaml) | 桌面整理启用设置 |
 | [styles.css](src/defaults/styles.css) | 主样式及其他样式文件的引用 |
 | [topbar.css](src/defaults/topbar.css) | 顶部状态栏样式 |
 | [dock.css](src/defaults/dock.css) | Dock 样式 |
 | [codex_usage.css](src/defaults/codex_usage.css) | Codex 用量组件与弹窗样式 |
 | [schema.json](schema.json) | 配置结构，供编辑器校验使用 |
+| [desktop.schema.json](desktop.schema.json) | 独立桌面整理配置结构 |
 
 右键点击托盘图标，选择“打开配置页面”，可以编辑组件与状态栏。保存后自动重新加载的行为由 `watch_config` 和 `watch_stylesheet` 控制。
 
 程序配置固定保存在自身的 `defaults` 目录。天气和用量缓存默认保存在 `%LOCALAPPDATA%\YASB`，Dock 固定应用数据默认保存在程序目录的 `data` 文件夹。设置 `YASB_DATA_HOME` 可以统一指定运行数据目录。仓库忽略运行数据、日志和凭据。
+
+桌面整理的盒子布局默认保存在 `D:/AI_GUI/YASB/desktop/boxes.json`，可通过 `YASB_DESKTOP_DATA_DIRECTORY` 指定其他 D 盘目录。
 
 ## 构建
 
@@ -80,10 +102,14 @@ cd src
 ## 测试
 
 ```powershell
+New-Item -ItemType Directory -Force .\work\tests\temp | Out-Null
+$env:TEMP = (Resolve-Path .\work\tests\temp).Path
+$env:TMP = $env:TEMP
+$env:QT_QPA_PLATFORM = "windows"
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-保留的测试覆盖组件导入、配置结构、中文界面、配置保存与监听、Codex 用量、天气、窗口标签和 Windows 接口。Windows SDK 检查需要安装 Visual Studio 或包含 C++ 工具与 Windows SDK 的 Build Tools。
+保留的测试覆盖桌面盒子布局与视图保存、配置事务、退出与重载、组件导入、配置结构、中文界面、配置保存与监听、Codex 用量、天气、窗口标签和 Windows 接口。原生桌面检查需要实际 Windows 桌面与显示器；Windows SDK 检查需要安装 Visual Studio 或包含 C++ 工具与 Windows SDK 的 Build Tools。
 
 部分检查需要本机 Codex 登录记录、天气缓存或对应的硬件驱动，缺少这些条件时会显示跳过原因。测试会创建独立运行数据目录。
 
@@ -91,6 +117,7 @@ cd src
 
 | 文档 | 内容 |
 | --- | --- |
+| [桌面整理](docs/Desktop-Host.md) | 盒子操作、列表与平铺视图、桌面菜单和布局保存 |
 | [Codex 用量](docs/codex-usage.md) | 账户额度、本地用量、程序路径与统计范围 |
 | [天气组件](docs/weather.md) | 城市搜索、经纬度与中文天气详情 |
 | [配置页面](docs/settings-page.md) | 组件与状态栏的编辑方式 |

@@ -31,22 +31,28 @@ class SystemMonitorWidget(BaseWidget):
         self.setAccessibleName("CPU和内存")
         self._cpu_worker = CpuWorker.get_instance(config.update_interval)
         self._memory_worker = MemoryWorker.get_instance(config.update_interval)
-        self._cpu_worker.data_ready.connect(self._on_cpu_data)
-        self._memory_worker.data_ready.connect(self._on_memory_data)
+        self.connect_provider(self._cpu_worker.data_ready, self._on_cpu_data)
+        self.connect_provider(self._memory_worker.data_ready, self._on_memory_data)
         for worker in (self._cpu_worker, self._memory_worker):
-            if not worker.isRunning():
-                worker.start()
+            self.use_provider(worker)
 
     def _on_cpu_data(self, data: CpuData):
         self._cpu_data = data
         self._cpu_history.append(data.percent)
-        self._widgets[1].setText(f"CPU {data.percent:.0f}%")
-        self._update_popup()
+        if self.provider_refresh_allowed():
+            self.refresh()
 
     def _on_memory_data(self, data: MemoryData):
         self._memory_data = data
         self._memory_history.append(data.virtual.percent)
-        self._widgets[3].setText(f"内存 {data.virtual.percent:.0f}%")
+        if self.provider_refresh_allowed():
+            self.refresh()
+
+    def refresh(self) -> None:
+        if self._cpu_data is not None:
+            self._widgets[1].setText(f"CPU {self._cpu_data.percent:.0f}%")
+        if self._memory_data is not None:
+            self._widgets[3].setText(f"内存 {self._memory_data.virtual.percent:.0f}%")
         self._update_popup()
 
     def _values(self) -> dict[str, str]:

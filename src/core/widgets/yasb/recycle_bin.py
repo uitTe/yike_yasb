@@ -23,7 +23,9 @@ class RecycleBinWidget(BaseWidget):
 
         self.monitor = RecycleBinMonitor.get_instance()
         self.monitor.subscribe(id(self))
+        self._monitor_subscribed = True
         self.monitor.bin_updated.connect(self._on_bin_update)
+        self.add_disposer(self.shutdown)
 
         # Construct container
         self._init_container()
@@ -131,9 +133,8 @@ class RecycleBinWidget(BaseWidget):
         self.monitor.open_recycle_bin()
 
     def shutdown(self):
-        """Clean up resources when widget is being destroyed"""
-        try:
+        """解除分区组件持有的回收站监听。"""
+        if self._monitor_subscribed:
             self.monitor.bin_updated.disconnect(self._on_bin_update)
-            self.monitor.unsubscribe(id(self))  # Unsubscribe when widget is destroyed
-        except Exception:
-            pass
+            self.monitor.unsubscribe(id(self))
+            self._monitor_subscribed = False

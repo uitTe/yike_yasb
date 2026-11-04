@@ -19,9 +19,6 @@ from core.widgets.services.memory.memory_api import MemoryData, MemoryWorker, Sw
 class MemoryWidget(BaseWidget):
     validation_schema = MemoryConfig
 
-    _instances: list[MemoryWidget] = []
-    _worker: MemoryWorker | None = None
-
     def __init__(self, config: MemoryConfig):
         super().__init__(class_name=f"memory-widget {config.class_name}")
         self.config = config
@@ -41,16 +38,10 @@ class MemoryWidget(BaseWidget):
         self.callback_right = self.config.callbacks.on_right
         self.callback_middle = self.config.callbacks.on_middle
 
-        # Add this instance to the shared instances list
-        if self not in MemoryWidget._instances:
-            MemoryWidget._instances.append(self)
-
-        # Start the shared memory worker thread
-        if self.config.update_interval > 0 and MemoryWidget._worker is None:
+        if self.config.update_interval > 0:
             worker = MemoryWorker.get_instance(self.config.update_interval)
-            worker.data_ready.connect(MemoryWidget._on_data_ready)
-            worker.start()
-            MemoryWidget._worker = worker
+            self.connect_provider(worker.data_ready, self._on_data_ready)
+            self.use_provider(worker)
 
         self._show_placeholder()
 
@@ -60,18 +51,17 @@ class MemoryWidget(BaseWidget):
         swap_mem = SwapMemory(total=0, used=0, free=0, percent=0.0)
         self._update_label(virtual_mem, swap_mem)
 
-    @classmethod
-    def _on_data_ready(cls, data: MemoryData):
-        """Slot called on main thread when new memory data arrives from the worker."""
-        for inst in cls._instances[:]:
-            try:
-                inst._last_data = data
-                inst._update_label(data.virtual, data.swap)
-                if inst.config.menu.enabled:
-                    inst._history.append(data.virtual.percent)
-                    inst._update_popup(data)
-            except RuntimeError:
-                cls._instances.remove(inst)
+    def _on_data_ready(self, data: MemoryData):
+        self._last_data = data
+        self._history.append(data.virtual.percent)
+        if self.provider_refresh_allowed():
+            self.refresh()
+
+    def refresh(self) -> None:
+        if self._last_data is not None:
+            self._update_label(self._last_data.virtual, self._last_data.swap)
+            if self.config.menu.enabled:
+                self._update_popup(self._last_data)
 
     def _update_popup(self, data: MemoryData):
         """Push fresh data into the open popup if visible."""

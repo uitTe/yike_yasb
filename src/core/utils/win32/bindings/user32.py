@@ -55,6 +55,27 @@ from core.utils.win32.typecheck import CArgObject, CFunctionType, CPointer
 user32 = WinDLL("user32", use_last_error=True)
 user32.GetForegroundWindow.argtypes = []
 user32.GetForegroundWindow.restype = HWND
+user32.GetFocus.argtypes = []
+user32.GetFocus.restype = HWND
+user32.GetClientRect.argtypes = [HWND, POINTER(RECT)]
+user32.GetClientRect.restype = BOOL
+user32.IsChild.argtypes = [HWND, HWND]
+user32.IsChild.restype = BOOL
+user32.SetWindowLongW.argtypes = [HWND, INT, c_long]
+user32.SetWindowLongW.restype = c_long
+user32.OpenInputDesktop.argtypes = [DWORD, BOOL, DWORD]
+user32.OpenInputDesktop.restype = HANDLE
+user32.GetThreadDesktop.argtypes = [DWORD]
+user32.GetThreadDesktop.restype = HANDLE
+user32.CloseDesktop.argtypes = [HANDLE]
+user32.CloseDesktop.restype = BOOL
+
+user32.GetTopWindow.argtypes = [HWND]
+user32.GetTopWindow.restype = HWND
+user32.SetWindowRgn.argtypes = [HWND, HANDLE, BOOL]
+user32.SetWindowRgn.restype = c_int
+user32.GetGuiResources.argtypes = [HANDLE, DWORD]
+user32.GetGuiResources.restype = DWORD
 
 # Monitor functions
 MONITORENUMPROC = WINFUNCTYPE(BOOL, HMONITOR, HDC, POINTER(RECT), LPARAM)
