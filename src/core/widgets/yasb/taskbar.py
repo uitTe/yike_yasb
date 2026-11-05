@@ -19,6 +19,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import (
+    QCloseEvent,
     QCursor,
     QDrag,
     QDragEnterEvent,
@@ -76,7 +77,7 @@ from core.widgets.services.taskbar.shortcut_resolver import normalized_targets
 from core.widgets.services.taskbar.thumbnail import TaskbarThumbnailManager
 
 try:
-    from core.widgets.services.taskbar.window_manager import connect_taskbar
+    from core.widgets.services.taskbar.window_manager import connect_taskbar, disconnect_taskbar
 except ImportError:
     connect_taskbar = None
     logging.error("Failed to connect_taskbar")
@@ -557,6 +558,7 @@ class TaskbarWidget(BaseWidget):
         self._ignore_apps = self.config.ignore_apps.model_dump()
 
         self._context_menu_open = False
+        self._window_context_menu: QMenu | None = None
 
         self.preview_enabled = self.config.preview.enabled
         self._preview_width = self.config.preview.width
@@ -616,7 +618,7 @@ class TaskbarWidget(BaseWidget):
             self._tab_overflow.installEventFilter(self)
             self._tab_overflow.hide()
             self._tab_menu = QMenu(self)
-            self._tab_menu_entries: list[tuple[int, str, int]] = []
+            self._tab_menu_entries: list[tuple[int, str, int, bool]] = []
             self._tab_menu.setProperty("class", "context-menu tab-overflow-menu")
             apply_qmenu_style(self._tab_menu)
             self._tab_menu_timer = QTimer(self)
@@ -739,6 +741,7 @@ class TaskbarWidget(BaseWidget):
         if self._tab_overflow.isHidden() == bool(hidden):
             self._tab_overflow.setVisible(bool(hidden))
         self._hidden_tabs = hidden
+        self._sync_tab_attention()
         if self._tab_menu.isVisible():
             if hidden:
                 self._populate_tab_menu()
@@ -752,13 +755,14 @@ class TaskbarWidget(BaseWidget):
             title = tab.property("tab_title") or tab.toolTip()
             icon_label = self._get_icon_label(tab)
             pixmap = icon_label.pixmap() if icon_label is not None else QPixmap()
-            entries.append((hwnd, title, pixmap))
-        signature = [(hwnd, title, pixmap.cacheKey()) for hwnd, title, pixmap in entries]
+            attention = "flashing" in self.get_container_class(hwnd)
+            entries.append((hwnd, title, pixmap, attention))
+        signature = [(hwnd, title, pixmap.cacheKey(), attention) for hwnd, title, pixmap, attention in entries]
         if self._tab_menu_entries == signature:
             return
         self._tab_menu.clear()
         self._tab_menu_entries = signature
-        for hwnd, title, pixmap in entries:
+        for hwnd, title, pixmap, attention in entries:
             action = QWidgetAction(self._tab_menu)
             action.setText(title.replace("&", "&&"))
             action.setData(hwnd)
@@ -769,7 +773,7 @@ class TaskbarWidget(BaseWidget):
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(4)
             application = QPushButton(QIcon(pixmap), action.text())
-            application.setProperty("class", "tab-overflow-application")
+            application.setProperty("class", "tab-overflow-application flashing" if attention else "tab-overflow-application")
             application.setToolTip(title)
             application.clicked.connect(action.trigger)
             layout.addWidget(application, 1)
@@ -798,13 +802,16 @@ class TaskbarWidget(BaseWidget):
         self.hide_preview()
         if self._tab_menu.parentWidget() is not self.window():
             self._tab_menu.setParent(self.window(), self._tab_menu.windowFlags())
+        screen = self._tab_overflow.screen()
+        if screen is not None:
+            self._tab_menu.setScreen(screen)
         self._populate_tab_menu()
         self._tab_menu.ensurePolished()
         size = self._tab_menu.sizeHint()
-        position = self._tab_overflow.mapToGlobal(
-            QPoint(self._tab_overflow.width() - size.width(), self._tab_overflow.height())
+        # 先转换按钮原点，负的局部偏移跨越不同 DPI 屏幕时会改变 Qt 的坐标换算。
+        position = self._tab_overflow.mapToGlobal(QPoint()) + QPoint(
+            self._tab_overflow.width() - size.width(), self._tab_overflow.height()
         )
-        screen = self._tab_overflow.screen()
         if screen is not None:
             bounds = screen.availableGeometry()
             position.setX(max(bounds.left(), min(position.x(), bounds.right() - size.width() + 1)))
@@ -1333,21 +1340,16 @@ class TaskbarWidget(BaseWidget):
         except Exception as e:
             logging.error("Error displaying pinned apps: %s", e)
 
-        # Connect to task manager AFTER pinned apps are displayed
-        # This ensures running windows are inserted in the correct position
-        try:
-            if connect_taskbar and not getattr(self, "_task_manager_connected", False):
-                try:
-                    # connect_taskbar delivers the already open windows synchronously
-                    self._initial_population = True
-                    self.task_manager = connect_taskbar(self)
-                    self._task_manager_connected = True
-                except Exception as e:
-                    logging.error("Failed to connect taskbar manager from showEvent: %s", e)
-                finally:
-                    self._initial_population = False
-        except Exception:
-            pass
+        # 宿主定位与固定入口填充完成后，连接共享服务并同步已有窗口。
+        if connect_taskbar and not self._task_manager_connected:
+            if self.config.monitor_exclusive:
+                self._get_widget_monitor_handle()
+            self._initial_population = True
+            try:
+                self.task_manager = connect_taskbar(self)
+                self._task_manager_connected = True
+            finally:
+                self._initial_population = False
 
         try:
             if not self.hwnd_to_widget and not self.pin_manager.pinned_apps and self.config.hide_empty:
@@ -1571,6 +1573,9 @@ class TaskbarWidget(BaseWidget):
 
     def _on_window_minimize_changed(self, hwnd: int, is_minimized: bool) -> None:
         """Handle minimize/restore signal from task manager"""
+        if hwnd not in self.window_buttons:
+            self._minimized_hwnds.discard(hwnd)
+            return
         if is_minimized:
             self._minimized_hwnds.add(hwnd)
         else:
@@ -1594,23 +1599,8 @@ class TaskbarWidget(BaseWidget):
         refresh_widget_style(container)
 
     def _on_window_monitor_changed(self, hwnd: int, window_data: dict[str, Any]) -> None:
-        """Handle window monitor changed signal from task manager"""
-        # For monitor exclusive mode, check if window should be shown/hidden
-        if self.config.monitor_exclusive:
-            if self._should_show_window(hwnd, window_data):
-                # Window moved to our monitor - add if not already present
-                if hwnd not in self.window_buttons:
-                    self._add_window_ui(hwnd, window_data)
-            else:
-                # Window moved away from our monitor - remove if present
-                if hwnd in self.window_buttons:
-                    self._remove_window_ui(hwnd, window_data, immediate=True)
-        else:
-            # If not monitor exclusive, treat as regular update
-            if hwnd not in self.window_buttons and self._should_show_window(hwnd, window_data):
-                self._add_window_ui(hwnd, window_data)
-            else:
-                self._update_window_ui(hwnd, window_data)
+        """使用与普通窗口更新相同的屏幕筛选规则。"""
+        self._on_window_updated(hwnd, window_data)
 
     def get_minimize_rect(self, hwnd: int) -> RECT | None:
         """返回窗口对应页签的物理屏幕矩形，供系统最小化动画使用。"""
@@ -1637,11 +1627,12 @@ class TaskbarWidget(BaseWidget):
         return RECT(left, top, left + round(tab.width() * scale), top + round(tab.height() * scale))
 
     def _get_widget_monitor_handle(self) -> int | None:
-        """Get the monitor handle for this widget using win32 utilities."""
-        try:
-            return get_widget_monitor_hwnd(self)
-        except Exception:
-            return None
+        """查询已定位宿主的当前屏幕，避免沿用过期句柄。"""
+        monitor = get_widget_monitor_hwnd(self)
+        if not monitor:
+            raise RuntimeError("应用栏宿主尚未绑定有效屏幕。")
+        self.monitor_hwnd = monitor
+        return monitor
 
     def _should_show_window(self, hwnd: int, window_data: dict[str, Any]) -> bool:
         """Determine if a window should be shown based on widget configuration"""
@@ -1668,11 +1659,8 @@ class TaskbarWidget(BaseWidget):
 
         if self.config.monitor_exclusive:
             window_monitor = window_data.get("monitor_handle")
-            # If monitor is unknown (transient), keep existing items but do not add new ones
-            if window_monitor is None:
-                return hwnd in self.window_buttons
             widget_monitor = self._get_widget_monitor_handle()
-            if widget_monitor is not None and window_monitor != widget_monitor:
+            if not window_monitor or window_monitor != widget_monitor:
                 return False
 
         return True
@@ -1825,11 +1813,21 @@ class TaskbarWidget(BaseWidget):
 
         if self.config.hide_empty and len(self.hwnd_to_widget) > 0:
             self._show_taskbar_widget()
+        self._update_flash_state(hwnd, container)
 
     def _remove_window_ui(self, hwnd: int, window_data: dict[str, Any], *, immediate: bool = False) -> None:
         """Remove window UI element."""
         if self._suspend_updates:
             return
+
+        self._minimized_hwnds.discard(hwnd)
+        if self.config.tab_mode:
+            self.hide_preview()
+            menu = self._window_context_menu
+            if is_valid_qobject(menu) and menu.property("hwnd") == hwnd:
+                menu.hide()
+            if self.config.monitor_exclusive and window_data.get("monitor_handle") != self._get_widget_monitor_handle():
+                self._tab_menu.hide()
 
         # Grouped button: drop only this window while other windows of the app stay open
         group_key = self.hwnd_to_group.pop(hwnd, None)
@@ -1887,6 +1885,7 @@ class TaskbarWidget(BaseWidget):
                 )
             else:
                 self._widget_container_layout.removeWidget(widget)
+                widget.hide()
                 widget.deleteLater()
 
         self.window_buttons.pop(hwnd, None)
@@ -2073,6 +2072,8 @@ class TaskbarWidget(BaseWidget):
 
     def _stop_events(self) -> None:
         """Stop the task manager and clean up"""
+        if is_valid_qobject(self):
+            self._event_service.unregister_signals(self)
         if self.config.tab_mode:
             if is_valid_qobject(self._tab_layout_timer):
                 self._tab_layout_timer.stop()
@@ -2095,11 +2096,16 @@ class TaskbarWidget(BaseWidget):
         except Exception:
             pass
 
-        if self.task_manager:
-            try:
-                self.task_manager.stop()
-            except Exception as e:
-                logging.error("Error stopping task manager: %s", e)
+        if self.task_manager is not None:
+            disconnect_taskbar(self)
+            self.task_manager = None
+            self._task_manager_connected = False
+
+    @override
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        self._stop_events()
+        atexit.unregister(self._stop_events)
+        super().closeEvent(event)
 
     def _on_close_app(self) -> None:
         self.hide_preview()
@@ -2154,10 +2160,14 @@ class TaskbarWidget(BaseWidget):
             self._context_menu_open = False
             return
 
+        self._window_context_menu = menu
+        menu.setProperty("hwnd", hwnd)
         self._context_menu_open = True
 
         def _handle_hide():
             self._context_menu_open = False
+            if self._window_context_menu is menu:
+                self._window_context_menu = None
             if self.config.title_label.enabled and self.config.title_label.show == "focused":
                 for taskbar_hwnd in list(self.hwnd_to_widget.keys()):
                     if taskbar_hwnd > 0:
@@ -2455,9 +2465,36 @@ class TaskbarWidget(BaseWidget):
 
     def set_dragging(self, active: bool) -> None:
         """Temporarily suspend updates/animations to reduce flicker during drag."""
+        was_suspended = self._suspend_updates
         self._suspend_updates = active
         if active:
             self.hide_preview()
+        elif was_suspended:
+            self.reconcile_windows()
+
+    def reconcile_windows(self) -> None:
+        """从共享服务核对本屏幕窗口，补齐排序期间合并的更新。"""
+        if self.task_manager is None or self._suspend_updates:
+            return
+        windows = self.task_manager.get_windows()
+        for hwnd in list(self.window_buttons):
+            if hwnd not in windows:
+                self._remove_window_ui(hwnd, {}, immediate=True)
+        for hwnd, window in windows.items():
+            self._on_window_updated(hwnd, window.as_dict())
+        if self.config.tab_mode:
+            self._schedule_tab_layout()
+
+    def _is_on_current_monitor(self, hwnd: int) -> bool:
+        """在激活前核对真实位置，避免过期页签带回其他屏幕的窗口。"""
+        if not self.config.monitor_exclusive:
+            return True
+        if self.task_manager is not None:
+            self.task_manager.refresh_window_monitor(hwnd)
+        if MonitorFromWindow(hwnd, 2) == self._get_widget_monitor_handle():
+            return True
+        self.reconcile_windows()
+        return False
 
     def bring_to_foreground(self, hwnd: int) -> None:
         """Bring the specified window to the foreground, restoring if minimized. For pinned apps, launch them."""
@@ -2471,6 +2508,8 @@ class TaskbarWidget(BaseWidget):
             return
 
         if not IsWindow(hwnd):
+            return
+        if not self._is_on_current_monitor(hwnd):
             return
         base, focus_target = resolve_base_and_focus(hwnd)
         moved = fit_window_to_monitor(base, int(self.window().winId()))
@@ -2533,6 +2572,8 @@ class TaskbarWidget(BaseWidget):
     def ensure_foreground(self, hwnd: int) -> None:
         """When we use dragging file ensure the window is in foreground."""
         if not IsWindow(hwnd):
+            return
+        if not self._is_on_current_monitor(hwnd):
             return
         try:
             base, focus_target = resolve_base_and_focus(hwnd)
@@ -2697,6 +2738,22 @@ class TaskbarWidget(BaseWidget):
             # next window that asks gets a fresh blink
             widget.blinked = False
             self._stop_flash_timer(hwnd)
+        self._sync_tab_attention()
+
+    def _sync_tab_attention(self) -> None:
+        """隐藏页签的闪烁同步到溢出入口，列表持续标出等待处理的窗口。"""
+        if not self.config.tab_mode:
+            return
+        flashing = any(
+            is_valid_qobject(tab) and "flashing" in (tab.property("class") or "") for tab in self._hidden_tabs
+        )
+        class_name = "tab-overflow-button flashing" if flashing else "tab-overflow-button"
+        if self._tab_overflow.property("class") != class_name:
+            self._tab_overflow.setProperty("class", class_name)
+            refresh_widget_style(self._tab_overflow)
+            self._tab_overflow.update()
+        if self._tab_menu.isVisible():
+            self._populate_tab_menu()
 
     def _flash_owns(self, widget: QWidget) -> bool:
         """True while a flash timer is driving this button's class property."""
@@ -2730,7 +2787,9 @@ class TaskbarWidget(BaseWidget):
                 w.setProperty("class", f"{base_cls} flashing")
                 w.blinked = True
                 refresh_widget_style(w)
+                w.update()
                 self._stop_flash_timer(hwnd)
+                self._sync_tab_attention()
                 return
             cls = w.property("class") or ""
             off_cls = f"{base_cls} running minimized" if self._is_minimized(members) else f"{base_cls} running"
@@ -2738,6 +2797,8 @@ class TaskbarWidget(BaseWidget):
             # The timer owns both the class and the repaint while it runs, otherwise the blink
             # is only visible when some unrelated window event happens to repolish the button
             refresh_widget_style(w)
+            w.update()
+            self._sync_tab_attention()
 
         timer.timeout.connect(_tick)
         self._flash_timers[hwnd] = timer

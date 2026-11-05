@@ -8,5 +8,6 @@
 - [语言设置](language.md)
 - [Dock 固定应用](dock-pinned-apps.md)
 - [系统任务栏](taskbar-replacement.md)
+- [顶部应用栏分屏设计](Taskbar-Per-Monitor-Design.md)
 
 项目基于 [amnweb/yasb](https://github.com/amnweb/yasb) 修改，版权声明见 [LICENSE](../LICENSE)。

@@ -1,4 +1,5 @@
 import ctypes
+from itertools import count
 
 from core.utils.win32.bindings.dwmapi import DwmGetWindowAttribute
 from core.utils.win32.bindings.ole32 import create_com_object
@@ -38,6 +39,7 @@ class ApplicationWindow:
     """
 
     _vdm: IVirtualDesktopManager | None = None
+    _generations = count(1)
 
     DEFAULT_IGNORED_PROCESSES = {"SearchHost.exe"}
 
@@ -67,6 +69,9 @@ class ApplicationWindow:
 
     def __init__(self, hwnd: int):
         self.hwnd = hwnd
+        self.window_generation = next(self._generations)
+        self.monitor_handle = MonitorFromWindow(hwnd, 2)
+        self.monitor_revision = 0
         self.title = self.get_title()
         self.class_name = self._get_class_name()
         self.is_active = False
@@ -79,19 +84,16 @@ class ApplicationWindow:
         self._refresh_process_info()
 
     def as_dict(self):
-        # Get monitor handle for this window
-        monitor_handle = MonitorFromWindow(self.hwnd)
-
-        self._refresh_process_info()
-
         return {
             "hwnd": self.hwnd,
+            "window_generation": self.window_generation,
             "title": self.title,
             "class_name": self.class_name,
             "is_active": self.is_active,
             "is_flashing": self.is_flashing,
             "is_cloaked": self.is_cloaked(),
-            "monitor_handle": monitor_handle,
+            "monitor_handle": self.monitor_handle,
+            "monitor_revision": self.monitor_revision,
             "process_name": self.process_name,
             "process_pid": self.process_pid,
             "process_path": self.process_path,
@@ -269,6 +271,7 @@ class ApplicationWindow:
 
     def update(self):
         """Refresh cached title/class; returns True if anything changed."""
+        self._refresh_process_info()
         old_title = self.title
         old_class_name = self.class_name
 

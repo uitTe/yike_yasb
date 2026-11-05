@@ -54,6 +54,11 @@
 .window-tabs .app-container:hover {
     border-color: #e1e3e8;
 }
+.window-tabs .app-container.flashing,
+.window-tabs .app-container.flashing:hover {
+    background-color: rgb(61, 53, 41);
+    border-color: #d7ae64;
+}
 .window-tabs .app-title {
     font-size: 11px;
     color: #ffffff;
@@ -87,6 +92,11 @@
 .window-tabs .tab-overflow-button:pressed {
     background-color: rgba(255, 255, 255, 0.12);
 }
+.window-tabs .tab-overflow-button.flashing,
+.window-tabs .tab-overflow-button.flashing:hover {
+    color: #f0c879;
+    background-color: rgba(215, 174, 100, 0.16);
+}
 .tab-overflow-menu {
     menu-scrollable: 1;
 }
@@ -102,6 +112,11 @@
 }
 .tab-overflow-menu .tab-overflow-application:hover {
     background-color: rgba(255, 255, 255, 0.12);
+}
+.tab-overflow-menu .tab-overflow-application.flashing,
+.tab-overflow-menu .tab-overflow-application.flashing:hover {
+    color: #f0c879;
+    background-color: rgba(215, 174, 100, 0.16);
 }
 .tab-overflow-menu .tab-overflow-close {
     background-color: transparent;

@@ -120,6 +120,7 @@ class BarManager(QObject):
 
     def stop_listener_threads(self):
         self._disconnect_reload_signals()
+        get_shared_task_manager().stop()
         self._app.removeEventFilter(self.animation_engine)
         if self._dock_controller is not None:
             self._dock_controller.stop()

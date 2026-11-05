@@ -11,7 +11,7 @@ bars:
   primary-bar:
     enabled: true
     screens:
-      - "*"
+      - "**"
     class_name: yasb-bar
     alignment:
       position: top
@@ -139,7 +139,7 @@ widgets:
       tab_max_width: 200
       icon_size: 16
       tooltip: true
-      monitor_exclusive: false
+      monitor_exclusive: true
       hide_empty: true
       animation:
         enabled: false

@@ -175,6 +175,12 @@ class Bar(QWidget):
             self.target_screen.name(),
         )
         self.position_bar()
+        self.monitor_hwnd = MonitorFromWindow(int(self.winId()), 2)
+        for group in self._widgets.values():
+            for widget in group:
+                widget.monitor_hwnd = self.monitor_hwnd
+                if hasattr(widget, "reconcile_windows"):
+                    widget.reconcile_windows()
         # Re-register AppBar when screen config changes (resolution/monitor added/removed)
         self.update_app_bar()
 

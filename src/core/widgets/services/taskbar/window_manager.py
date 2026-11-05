@@ -6,7 +6,7 @@ from typing import Any, override
 from weakref import WeakSet
 
 import PyQt6.sip as sip
-from PyQt6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, QTimer, pyqtSignal
+from PyQt6.QtCore import QAbstractNativeEventFilter, QCoreApplication, QObject, Qt, QTimer, pyqtSignal
 
 from core.utils.win32 import constants as WCONST
 from core.utils.win32.bindings.ole32 import ole32
@@ -43,6 +43,8 @@ def get_shared_task_manager() -> TaskbarWindowManager:
 def connect_taskbar(widget: Any) -> TaskbarWindowManager:
     """Wire a taskbar widget to the shared manager and push current windows to it."""
     task_manager = get_shared_task_manager()
+    widget.task_manager = task_manager
+    task_manager._widgets.add(widget)
     if getattr(widget.config, "tab_mode", False):
         task_manager._taskbar_widgets.add(widget)
 
@@ -53,8 +55,6 @@ def connect_taskbar(widget: Any) -> TaskbarWindowManager:
         task_manager.window_removed.connect(widget._on_window_removed)
     if hasattr(widget, "_on_window_updated"):
         task_manager.window_updated.connect(widget._on_window_updated)
-    if hasattr(widget, "_on_window_monitor_changed"):
-        task_manager.window_monitor_changed.connect(widget._on_window_monitor_changed)
     if hasattr(widget, "_on_window_minimize_changed"):
         task_manager.window_minimize_changed.connect(widget._on_window_minimize_changed)
 
@@ -104,6 +104,28 @@ def connect_taskbar(widget: Any) -> TaskbarWindowManager:
     return task_manager
 
 
+def disconnect_taskbar(widget: Any) -> None:
+    """解除单个组件订阅，其他屏幕继续使用共享服务。"""
+    manager = widget.task_manager
+    if manager is None or widget not in manager._widgets:
+        return
+    manager._widgets.discard(widget)
+    manager._taskbar_widgets.discard(widget)
+    for signal, slot in (
+        (manager.window_added, widget._on_window_added),
+        (manager.window_removed, widget._on_window_removed),
+        (manager.window_updated, widget._on_window_updated),
+        (manager.window_minimize_changed, widget._on_window_minimize_changed),
+    ):
+        signal.disconnect(slot)
+    remaining = [item for item in manager._widgets if not sip.isdeleted(item)]
+    if manager.is_initialized() and remaining and int(widget.window().winId()) == manager._shell_hook_hwnd:
+        manager._unregister_shell_hooks()
+        manager._register_shell_hooks(int(remaining[0].window().winId()))
+    if not remaining:
+        manager.stop()
+
+
 class _ShellHookEventFilter(QAbstractNativeEventFilter):
     """Qt native event filter that forwards SHELLHOOK messages to the manager."""
 
@@ -135,12 +157,14 @@ class TaskbarWindowManager(QObject):
     window_updated = pyqtSignal(int, dict)
     window_monitor_changed = pyqtSignal(int, dict)
     window_minimize_changed = pyqtSignal(int, bool)
+    _native_event_received = pyqtSignal(int, int, object)
 
     shell_hook_message: int | None = None
 
     def __init__(self):
         super().__init__()
         self._windows: dict[int, ApplicationWindow] = {}
+        self._widgets: WeakSet = WeakSet()
         self._taskbar_widgets: WeakSet = WeakSet()
         self.animator = None
         self._initialized = False
@@ -152,6 +176,11 @@ class TaskbarWindowManager(QObject):
         # Debounce timers for per-hwnd coalesced updates (e.g., Explorer icon settling)
         self._pending_updates: dict[int, QTimer] = {}
         self._restore_bounds: dict[int, tuple[int, tuple[int, int, int, int], bool]] = {}
+        self._pending_monitors: dict[int, tuple[QTimer, ApplicationWindow]] = {}
+        self._native_event_received.connect(self._handle_native_event, Qt.ConnectionType.QueuedConnection)
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.stop)
 
         # Windows API setup
         self._user32 = _user32_raw
@@ -178,6 +207,10 @@ class TaskbarWindowManager(QObject):
         if self._initialized:
             return
 
+        if not self._com_initialized:
+            self._ole32.CoInitialize(0)
+            self._com_initialized = True
+
         try:
             if not hwnd:
                 raise RuntimeError("Qt top-level window handle (hwnd) is required for shell hooks")
@@ -200,9 +233,14 @@ class TaskbarWindowManager(QObject):
 
     def stop(self):
         """Tear down hooks. Balance COM init if we created it."""
-        if not self._initialized:
+        if not self._initialized and not self._win_event_hooks and not self._shell_hook_registered:
             return
         self._restore_bounds.clear()
+        for timer, _window in self._pending_monitors.values():
+            timer.stop()
+            timer.deleteLater()
+        self._pending_monitors.clear()
+        self._windows.clear()
 
         if self.animator is not None:
             self.animator.stop()
@@ -268,34 +306,14 @@ class TaskbarWindowManager(QObject):
                 dwEventThread: int,
                 dwmsEventTime: int,
             ) -> None:
-                try:
-                    if hWnd and idObject == 0 and idChild == 0:
-                        hwnd_int = int(hWnd)
-
-                        if eventType == WCONST.EVENT_OBJECT_LOCATIONCHANGE:
-                            if self.animator is not None and hwnd_int in self._windows:
-                                self.animator.remember(hwnd_int)
-                            return
-
-                        if eventType == WCONST.EVENT_OBJECT_UNCLOAKED:
-                            QTimer.singleShot(100, lambda: self._on_window_uncloaked(hwnd_int))
-                        elif eventType == WCONST.EVENT_OBJECT_CLOAKED:
-                            QTimer.singleShot(50, lambda: self._on_window_cloaked(hwnd_int))
-                        elif eventType == WCONST.EVENT_OBJECT_SHOW:
-                            QTimer.singleShot(0, lambda: self._on_window_show(hwnd_int))
-                        elif eventType == WCONST.EVENT_OBJECT_HIDE:
-                            QTimer.singleShot(0, lambda: self._on_window_hide(hwnd_int))
-                        elif eventType == WCONST.EVENT_SYSTEM_MINIMIZESTART:
-                            QTimer.singleShot(0, lambda: self._on_window_minimized(hwnd_int, True))
-                        elif eventType == WCONST.EVENT_SYSTEM_MINIMIZEEND:
-                            QTimer.singleShot(0, lambda: self._on_window_minimized(hwnd_int, False))
-                        else:
-                            if hwnd_int in self._windows:
-                                self._schedule_window_update(hwnd_int)
-                except KeyboardInterrupt, SystemExit:
-                    raise
-                except Exception:
-                    return
+                if hWnd and idObject == 0 and idChild == 0:
+                    hwnd = int(hWnd)
+                    window = self._windows.get(hwnd)
+                    if window is None and eventType in (
+                        WCONST.EVENT_OBJECT_LOCATIONCHANGE, WCONST.EVENT_SYSTEM_MOVESIZEEND
+                    ):
+                        return
+                    self._native_event_received.emit(eventType, hwnd, window)
 
             self._win_event_callback = WINEVENTPROC(win_event_callback)
             callback_ptr = self._win_event_callback
@@ -307,6 +325,15 @@ class TaskbarWindowManager(QObject):
             )
             if location_hook:
                 self._win_event_hooks.append(location_hook)
+            else:
+                raise ctypes.WinError(ctypes.get_last_error())
+
+            move_hook = SetWinEventHook(
+                WCONST.EVENT_SYSTEM_MOVESIZEEND, WCONST.EVENT_SYSTEM_MOVESIZEEND, 0, callback_ptr, 0, 0, flags
+            )
+            if not move_hook:
+                raise ctypes.WinError(ctypes.get_last_error())
+            self._win_event_hooks.append(move_hook)
 
             cloak_hook = SetWinEventHook(
                 WCONST.EVENT_OBJECT_CLOAKED, WCONST.EVENT_OBJECT_UNCLOAKED, 0, callback_ptr, 0, 0, flags
@@ -342,6 +369,80 @@ class TaskbarWindowManager(QObject):
 
         except Exception as e:
             logger.error("Failed to set WinEvent hooks: %s", e)
+            raise
+
+    def _handle_native_event(self, event: int, hwnd: int, window: ApplicationWindow | None) -> None:
+        """在 GUI 线程处理原生事件，关闭后的窗口记录立即失效。"""
+        if not self._initialized:
+            return
+        current = self._windows.get(hwnd)
+        if window is not None and current is not window:
+            if current is not None or event not in (WCONST.EVENT_OBJECT_SHOW, WCONST.EVENT_OBJECT_UNCLOAKED):
+                return
+        if event == WCONST.EVENT_OBJECT_LOCATIONCHANGE:
+            if window is not None and hwnd not in self._pending_monitors:
+                timer = QTimer(self)
+                timer.setSingleShot(True)
+                timer.timeout.connect(lambda: self._flush_monitor_update(hwnd, window))
+                self._pending_monitors[hwnd] = timer, window
+                timer.start(50)
+            return
+        self.refresh_window_monitor(hwnd)
+        if event == WCONST.EVENT_SYSTEM_MOVESIZEEND:
+            return
+        if event == WCONST.EVENT_OBJECT_UNCLOAKED:
+            self._on_window_uncloaked(hwnd)
+        elif event == WCONST.EVENT_OBJECT_CLOAKED:
+            self._on_window_cloaked(hwnd)
+        elif event == WCONST.EVENT_OBJECT_SHOW:
+            self._on_window_show(hwnd)
+        elif event == WCONST.EVENT_OBJECT_HIDE:
+            self._on_window_hide(hwnd)
+        elif event == WCONST.EVENT_SYSTEM_MINIMIZESTART:
+            self._on_window_minimized(hwnd, True)
+        elif event == WCONST.EVENT_SYSTEM_MINIMIZEEND:
+            self._on_window_minimized(hwnd, False)
+
+    def _flush_monitor_update(self, hwnd: int, window: ApplicationWindow) -> None:
+        pending = self._pending_monitors.get(hwnd)
+        if pending is None or pending[1] is not window:
+            return
+        self._pending_monitors.pop(hwnd)
+        pending[0].deleteLater()
+        if self._windows.get(hwnd) is window:
+            self.refresh_window_monitor(hwnd)
+            if self.animator is not None and IsWindow(hwnd):
+                self.animator.remember(hwnd)
+
+    def refresh_window_monitor(self, hwnd: int) -> None:
+        """按真实窗口位置提交归属，先移除原屏幕页签，再增加目标页签。"""
+        window = self._windows.get(hwnd)
+        if window is None:
+            return
+        if not IsWindow(hwnd):
+            self._remove_window(hwnd)
+            return
+        monitor = self._user32.MonitorFromWindow(hwnd, 2)
+        if not monitor:
+            if not IsWindow(hwnd):
+                self._remove_window(hwnd)
+                return
+            raise ctypes.WinError(ctypes.get_last_error())
+        if monitor == window.monitor_handle:
+            return
+        window.monitor_handle = monitor
+        window.monitor_revision += 1
+        self._restore_bounds.pop(hwnd, None)
+        if self.animator is not None:
+            self.animator.forget(hwnd)
+            self.animator.remember(hwnd)
+        data = window.as_dict()
+        widgets = [widget for widget in self._widgets if not sip.isdeleted(widget)]
+        for should_show in (False, True):
+            for widget in widgets:
+                if widget._should_show_window(hwnd, data) == should_show:
+                    widget._on_window_monitor_changed(hwnd, data)
+        self.window_monitor_changed.emit(hwnd, data)
 
     def handle_shell_hook_message(self, wparam: int, lparam: int) -> int:
         """Handle shell hook messages and schedule appropriate updates."""
@@ -446,6 +547,7 @@ class TaskbarWindowManager(QObject):
 
     def _on_window_activated(self, hwnd: int) -> None:
         """Mark activated window active and clear flashing; emit updates for state changes."""
+        self.refresh_window_monitor(hwnd)
         try:
             foreground_hwnd = GetForegroundWindow()
 
@@ -508,6 +610,9 @@ class TaskbarWindowManager(QObject):
 
     def _on_window_flash(self, hwnd: int) -> None:
         """Mark window as flashing and emit an update when the state changes."""
+        self.refresh_window_monitor(hwnd)
+        if hwnd == GetForegroundWindow() and not self._user32.IsIconic(hwnd):
+            return
         try:
             if hwnd in self._windows:
                 window = self._windows[hwnd]
@@ -537,24 +642,11 @@ class TaskbarWindowManager(QObject):
             self._remove_window(hwnd)
 
     def _on_window_monitor_changed(self, hwnd: int) -> None:
-        """Emit monitor change and update if other properties changed."""
-        try:
-            if hwnd in self._windows:
-                app_window = self._windows[hwnd]
-                old_data = app_window.as_dict()
-
-                app_window.update()
-                new_data = app_window.as_dict()
-
-                self.window_monitor_changed.emit(hwnd, new_data)
-
-                if old_data != new_data:
-                    self.window_updated.emit(hwnd, new_data)
-
-            else:
-                self._try_add_window_delayed(hwnd, delay=50)
-        except Exception as e:
-            logger.error("Error handling monitor change for %s: %s", hwnd, e)
+        """同步 Shell 通知对应窗口的真实屏幕。"""
+        if hwnd in self._windows:
+            self.refresh_window_monitor(hwnd)
+        else:
+            self._try_add_window_delayed(hwnd, delay=50)
 
     def _on_window_cloaked(self, hwnd: int) -> None:
         """Cloaked: keep or remove based on preference (keep_cloaked_tasks)."""
@@ -622,6 +714,9 @@ class TaskbarWindowManager(QObject):
 
     def _add_window(self, hwnd: int, is_active: bool = False, is_flashing: bool = False) -> None:
         """Create and track a window if it should be on the taskbar."""
+        if hwnd in self._windows:
+            self._update_window(hwnd)
+            return
         try:
             # Validate the handle is a real window
             if not IsWindow(hwnd):
@@ -697,6 +792,11 @@ class TaskbarWindowManager(QObject):
 
     def _remove_window(self, hwnd: int) -> None:
         """Stop tracking a window and emit removal."""
+        pending = self._pending_monitors.pop(hwnd, None)
+        if pending is not None:
+            pending[0].stop()
+            pending[0].deleteLater()
+        self._restore_bounds.pop(hwnd, None)
         try:
             if hwnd in self._windows:
                 app_window = self._windows[hwnd]
@@ -709,6 +809,7 @@ class TaskbarWindowManager(QObject):
 
     def _update_window(self, hwnd: int) -> None:
         """Update cached data for a window and emit if something changed."""
+        self.refresh_window_monitor(hwnd)
         try:
             if hwnd in self._windows:
                 app_window = self._windows[hwnd]
@@ -770,13 +871,15 @@ class TaskbarWindowManager(QObject):
                     pass
             timer = QTimer(self)
             timer.setSingleShot(True)
+            window = self._windows.get(hwnd)
 
             def fire():
                 try:
                     self._pending_updates.pop(hwnd, None)
                 except Exception:
                     self._pending_updates.clear()
-                self._update_window(hwnd)
+                if self._windows.get(hwnd) is window:
+                    self._update_window(hwnd)
 
             timer.timeout.connect(fire)
             self._pending_updates[hwnd] = timer

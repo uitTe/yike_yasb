@@ -70,7 +70,7 @@ from core.utils.win32.constants import (
 )
 from core.utils.win32.registry_keys import PERSONALIZE_KEY
 from core.utils.win32.structs import MSG, WINDOWPOS, WNDENUMPROC
-from core.utils.win32.utils import apply_qmenu_style, is_window_maximized
+from core.utils.win32.utils import apply_qmenu_style
 
 if TYPE_CHECKING:
     import PyQt6.sip as sip
@@ -704,7 +704,9 @@ class AppBarManager(QAbstractNativeEventFilter):
                     and rect.right >= screen.right
                     and rect.bottom >= screen.bottom
                 )
-                monitor_states[monitor] = (fullscreen, is_window_maximized(hwnd))
+                maximized = bool(user32.IsZoomed(hwnd))
+                if user32.IsWindow(hwnd):
+                    monitor_states[monitor] = (fullscreen, maximized)
         desktop_foreground = self._is_desktop_foreground()
         for registered_hwnd, bar in list(self._bars.items()):
             hwnd = int(bar.winId())
