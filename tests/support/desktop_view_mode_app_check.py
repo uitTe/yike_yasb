@@ -15,13 +15,14 @@ import win32con
 import win32gui
 import win32process
 from desktop_background_menu import invoke_background
+from desktop_icon_grid import icon_spacing, verify_icon_names, verify_scrollbars_hidden
 from desktop_native_windows import desktop_windows
 from explorer_desktop import ExplorerDesktop
 from win32com.client import Dispatch
 
 from core.desktop.layout.state import BoxLayoutState
-from core.desktop.models import BoxViewMode
-from core.desktop.shell.view import LVTILEVIEWINFO, TILE_WIDTH
+from core.desktop.models import BoxCategory, BoxViewMode
+from core.desktop.shell.view import TILE_HEIGHT, TILE_WIDTH
 from core.desktop.style import BOX_BACKGROUND
 
 ct.windll.user32.SetThreadDpiAwarenessContext.argtypes = [ct.c_void_p]
@@ -61,19 +62,6 @@ def list_for(card):
     return views[0], win32gui.FindWindowEx(views[0], 0, "SysListView32", None)
 
 
-def tile_info(listing):
-    info = LVTILEVIEWINFO(size=ct.sizeof(LVTILEVIEWINFO), mask=3)
-    process = win32api.OpenProcess(0x8 | 0x10 | 0x20, False, win32process.GetWindowThreadProcessId(listing)[1])
-    address = win32process.VirtualAllocEx(process, 0, ct.sizeof(info), 0x1000 | 0x2000, 0x4)
-    try:
-        win32process.WriteProcessMemory(process, address, bytes(info))
-        assert win32gui.SendMessage(listing, 0x10A3, 0, address)
-        return LVTILEVIEWINFO.from_buffer_copy(win32process.ReadProcessMemory(process, address, ct.sizeof(info)))
-    finally:
-        win32process.VirtualFreeEx(process, address, 0, 0x8000)
-        process.Close()
-
-
 def choose_mode(card, mode, pid, automation):
     content = win32gui.GetParent(list_for(card)[0])
     children = []
@@ -83,7 +71,10 @@ def choose_mode(card, mode, pid, automation):
                   and win32gui.GetWindowRect(child)[3] <= win32gui.GetWindowRect(content)[1])
     x, y = win32gui.ClientToScreen(header, (16, 10))
     win32api.SetCursorPos((x, y))
-    assert win32gui.WindowFromPoint((x, y)) in (header, card) or win32gui.IsChild(header, win32gui.WindowFromPoint((x, y)))
+    target = win32gui.WindowFromPoint((x, y))
+    assert target in (header, card) or win32gui.IsChild(header, target) or (
+        win32process.GetWindowThreadProcessId(target)[1] == pid
+        and win32gui.GetWindowRect(target) == win32gui.GetWindowRect(card))
     win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0)
     win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0)
 
@@ -106,24 +97,38 @@ def choose_mode(card, mode, pid, automation):
     click(wait_for(lambda: menu_with("视图"), 5))
     label = "平铺视图" if mode == BoxViewMode.TILES else "列表视图"
     click(wait_for(lambda: menu_with(label), 5))
-    wait_for(lambda: win32gui.SendMessage(list_for(card)[1], 0x108F) == (4 if mode == BoxViewMode.TILES else 1))
+    wait_for(lambda: win32gui.SendMessage(list_for(card)[1], 0x108F) == (0 if mode == BoxViewMode.TILES else 1))
 
 
 def verify_views(pid, state):
     cards = current_cards(pid)
     assert set(cards) == {box.category for box in state.boxes}
     for box in state.boxes:
+        key, _, flags = win32gui.GetLayeredWindowAttributes(cards[box.category])
+        red, green, blue = bytes.fromhex(BOX_BACKGROUND[1:])
+        assert key == red | green << 8 | blue << 16
+        assert flags == 1
         view, listing = list_for(cards[box.category])
         assert listing and win32gui.IsWindowVisible(view)
-        assert win32gui.SendMessage(listing, 0x108F) == (4 if box.view_mode == BoxViewMode.TILES else 1)
+        assert win32gui.SendMessage(listing, 0x108F) == (0 if box.view_mode == BoxViewMode.TILES else 1)
         for message in (0x1000, 0x1025):
             red, green, blue = bytes.fromhex(BOX_BACKGROUND[1:])
             assert win32gui.SendMessage(listing, message) == red | green << 8 | blue << 16
         if box.view_mode == BoxViewMode.TILES:
             assert not win32gui.IsWindowVisible(win32gui.SendMessage(listing, 0x101F))
-            assert tile_info(listing).tile.cx <= round(TILE_WIDTH * ct.windll.user32.GetDpiForWindow(listing) / 96)
-            assert not win32gui.GetWindowLong(listing, -16) & 0x100800
+            dpi = ct.windll.user32.GetDpiForWindow(listing) / 96
+            width, height = icon_spacing(listing)
+            assert round(64 * dpi) <= width <= round(TILE_WIDTH * dpi)
+            assert height == round(TILE_HEIGHT * dpi)
+            assert not win32gui.GetWindowLong(listing, -16) & 0x800
+            verify_icon_names(listing)
+        elif box.category in (BoxCategory.APPS, BoxCategory.FOLDERS, BoxCategory.DOCUMENTS, BoxCategory.MEDIA):
+            details = box.category != BoxCategory.APPS
+            header = win32gui.SendMessage(listing, 0x101F)
+            assert win32gui.SendMessage(header, 0x1200) == (3 if details else 1)
+            assert bool(win32gui.IsWindowVisible(header)) == details
         win32gui.SendMessageTimeout(cards[box.category], 0, 0, 0, 0x2, 1000)
+        verify_scrollbars_hidden(listing)
     return cards
 
 
@@ -219,6 +224,7 @@ def run(artifact, root, installed):
             assert [(box.category, box.name, box.width, box.height, box.view_mode) for box in arranged.boxes] == [
                 (box.category, box.name, box.width, box.height, box.view_mode) for box in original.boxes]
         result.update(installed=installed, pid=process.pid, boxes=len(cards), native_menu_switch=True,
+                      opaque_foreground=True, hidden_scrollbars=True,
                       native_dark_colors=True, content_counts_preserved=True, shell_handles_preserved=True,
                       reload_tiles_preserved=True, layout_preserved=True, outside_desktop_preserved=True,
                       compact_tiles=True, desktop_menu_create=True, desktop_menu_arrange_checked=not installed)

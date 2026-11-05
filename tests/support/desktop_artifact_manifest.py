@@ -32,6 +32,7 @@ if any(path.suffix == '.log' or 'config_txn' in path.parts for path in (artifact
 with zipfile.ZipFile(artifact / 'lib/library.zip') as archive:
     names = set(archive.namelist())
     for name in ('core/desktop/shell/com_interfaces.pyc', 'core/desktop/shell/view.pyc',
+                 'notification_helper.pyc',
                  'core/desktop/shell/native_filter.pyc',
                  'core/desktop/shell/appearance.pyc',
                  'core/desktop/shell/background_menu.pyc',

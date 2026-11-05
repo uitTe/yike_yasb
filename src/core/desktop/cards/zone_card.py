@@ -4,6 +4,7 @@ import ctypes as ct
 from collections.abc import Mapping
 from ctypes.wintypes import MSG
 
+import win32gui
 from PyQt6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QActionGroup, QFont, QFontMetrics, QPainterPath, QRegion
 from PyQt6.QtWidgets import (
@@ -23,8 +24,9 @@ from core.desktop.cards.backdrop import BoxBackdrop
 from core.desktop.layout.boxes import BoxLayoutEditor
 from core.desktop.layout.engine import drag_rectangle
 from core.desktop.models import BoxCategory, BoxViewMode
+from core.desktop.shell.appearance import colorref
 from core.desktop.shell.view import DesktopShellView
-from core.desktop.style import BOX_CORNER_RADIUS
+from core.desktop.style import BOX_BACKGROUND, BOX_CORNER_RADIUS
 
 
 class ZoneCard(QFrame):
@@ -88,9 +90,16 @@ class ZoneCard(QFrame):
         if required.width() > editor.minimum_size.width() or required.height() > editor.minimum_size.height():
             raise ValueError("当前样式所需的盒子最小尺寸超出了布局约定。")
         self._native = int(self.winId())
+        self._apply_background()
         self.band.join(self._native)
         self.backdrop = BoxBackdrop(self, self.band)
+        self.view.input_proxy_hwnd = int(self.backdrop.winId())
         self._apply_geometry()
+
+    def _apply_background(self):
+        style = win32gui.GetWindowLong(self._native, -20)
+        win32gui.SetWindowLong(self._native, -20, style | 0x80000)
+        win32gui.SetLayeredWindowAttributes(self._native, colorref(BOX_BACKGROUND), 0, 1)
 
     @staticmethod
     def minimum_box_size(font: QFont | None = None) -> QSize:
@@ -321,6 +330,7 @@ class ZoneCard(QFrame):
             self.finish_interaction()
         elif event.type() == QEvent.Type.WinIdChange and getattr(self, "_native", 0):
             previous, self._native = self._native, int(self.winId())
+            self._apply_background()
             self.band.replace(previous, self._native)
         elif event.type() == QEvent.Type.DeferredDelete and hasattr(self, "view"):
             self.release()

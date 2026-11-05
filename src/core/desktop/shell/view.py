@@ -3,7 +3,7 @@
 import ctypes as ct
 import threading
 import weakref
-from ctypes.wintypes import DWORD, MSG, RECT, SIZE, UINT
+from ctypes.wintypes import MSG, RECT
 from functools import wraps
 
 import pythoncom
@@ -54,12 +54,8 @@ HEADER_FLAGS = 0x800000 | 0x1000000
 ITEM_NAME = PROPERTYKEY(WinGUID.from_string("B725F130-47EF-101A-A5F1-02608C9EEBAC"), 10)
 ITEM_SIZE = PROPERTYKEY(WinGUID.from_string("B725F130-47EF-101A-A5F1-02608C9EEBAC"), 12)
 ITEM_TYPE = PROPERTYKEY(WinGUID.from_string("B725F130-47EF-101A-A5F1-02608C9EEBAC"), 4)
-TILE_WIDTH = 144
-
-
-class LVTILEVIEWINFO(ct.Structure):
-    _fields_ = [("size", UINT), ("mask", DWORD), ("flags", DWORD), ("tile", SIZE),
-                ("lines", ct.c_int), ("margin", RECT)]
+TILE_WIDTH = 88
+TILE_HEIGHT = 92
 
 
 def _shell_callback(method):
@@ -214,6 +210,8 @@ class DesktopShellView(QWidget):
         self.desktop_names = self._visible_names
         self.drop_target = None
         self._drop_registered = False
+        self.input_proxy_hwnd = 0
+        self._proxy_drop_registered = False
         self._owner_thread = threading.get_ident()
         self._folder = self._view = self._folder_view = self._browser = self._site = None
         self._view_hwnd = 0
@@ -244,19 +242,29 @@ class DesktopShellView(QWidget):
             raise RuntimeError("原生文件视图只能由所属 Qt 线程操作。")
 
     def _file_details(self, items):
-        return any(
-            item.attributes & shellcon.SFGAO_FILESYSTEM and category_for(item) != BoxCategory.APPS for item in items)
+        return any(item.attributes & shellcon.SFGAO_FILESYSTEM
+                   and category_for(item) != BoxCategory.APPS for item in items)
 
     @property
     def details(self):
         return self.view_mode == BoxViewMode.LIST and self._has_details
+
+    @property
+    def tile_spacing(self):
+        dpi = self.devicePixelRatioF()
+        bounds = RECT()
+        checked(u.GetClientRect(self._list_hwnd, ct.byref(bounds)))
+        maximum = round(TILE_WIDTH * dpi)
+        columns = max(1, bounds.right // maximum)
+        width = max(round(64 * dpi), min(maximum, (bounds.right - round(16 * dpi)) // columns))
+        return width | (round(TILE_HEIGHT * dpi) << 16)
 
     def _apply_view_mode(self):
         flags = VIEW_FLAGS | (0 if self.details else HEADER_FLAGS)
         if self.view_mode == BoxViewMode.TILES:
             flags &= ~0x800
         self._folder_view.SetCurrentFolderFlags(VIEW_FLAGS | HEADER_FLAGS, flags)
-        mode, size = (6, 48) if self.view_mode == BoxViewMode.TILES else (4, 24)
+        mode, size = (1, 48) if self.view_mode == BoxViewMode.TILES else (4, 24)
         self._folder_view.SetViewModeAndIconSize(mode, size)
 
     def set_view_mode(self, mode: BoxViewMode):
@@ -311,7 +319,7 @@ class DesktopShellView(QWidget):
             self._view = self._folder.CreateViewObject(self._parent_hwnd, ct.byref(IShellView._iid_)).QueryInterface(IShellView)
             details = self.details
             flags = VIEW_FLAGS | (0 if details else HEADER_FLAGS)
-            settings, bounds = FOLDERSETTINGS(6 if self.view_mode == BoxViewMode.TILES else 4, flags), self._bounds()
+            settings, bounds = FOLDERSETTINGS(1 if self.view_mode == BoxViewMode.TILES else 4, flags), self._bounds()
             self._view_hwnd = self._view.CreateViewWindow(None, ct.byref(settings), self._browser, ct.byref(bounds))
             self._raise_failure()
             if not self._view_hwnd or not u.IsChild(self._parent_hwnd, self._view_hwnd):
@@ -329,6 +337,11 @@ class DesktopShellView(QWidget):
                 pythoncom.RevokeDragDrop(self._list_hwnd)
             pythoncom.RegisterDragDrop(self._list_hwnd, self.drop_target.interface)
             self._drop_registered = True
+            if self.input_proxy_hwnd:
+                if u.GetPropW(self.input_proxy_hwnd, "OleDropTargetInterface"):
+                    pythoncom.RevokeDragDrop(self.input_proxy_hwnd)
+                pythoncom.RegisterDragDrop(self.input_proxy_hwnd, self.drop_target.interface)
+                self._proxy_drop_registered = True
             QApplication.instance().installNativeEventFilter(self._messages)
             self._filter_installed = True
             self._resize_native()
@@ -354,6 +367,8 @@ class DesktopShellView(QWidget):
         if self.view_mode == BoxViewMode.TILES:
             u.SendMessageW(self._list_hwnd, 0x1036, 0x4400, 0)
         style = u.GetWindowLongW(self._list_hwnd, -16)
+        if self.view_mode == BoxViewMode.TILES:
+            style &= ~(0x80 | 0x800)
         u.SetWindowLongW(self._list_hwnd, -16, style & ~0x4000 if self.details else style | 0x4000)
         checked(u.SetWindowPos(self._list_hwnd, None, 0, 0, 0, 0, 0x1 | 0x2 | 0x4 | 0x10 | 0x20))
         u.SendMessageW(self._list_hwnd, 0x108C, -1, 0)
@@ -393,18 +408,9 @@ class DesktopShellView(QWidget):
             u.ShowWindow(header, 5 if self.details else 0)
 
     def _resize_tiles(self):
-        bounds = RECT()
-        checked(u.GetClientRect(self._list_hwnd, ct.byref(bounds)))
-        dpi = self.devicePixelRatioF()
-        columns = max(1, bounds.right // round(TILE_WIDTH * dpi))
-        width = min(round(TILE_WIDTH * dpi), bounds.right // columns)
-        desired = LVTILEVIEWINFO(size=ct.sizeof(LVTILEVIEWINFO), mask=0x1 | 0x2, flags=0x3,
-                                 tile=SIZE(max(1, width), round(56 * dpi)), lines=1)
-        actual = LVTILEVIEWINFO(size=ct.sizeof(LVTILEVIEWINFO), mask=desired.mask)
-        checked(u.SendMessageW(self._list_hwnd, 0x10A3, 0, ct.addressof(actual)))
-        if (actual.flags, actual.tile.cx, actual.tile.cy, actual.lines) != (
-                desired.flags, desired.tile.cx, desired.tile.cy, desired.lines):
-            checked(u.SendMessageW(self._list_hwnd, 0x10A2, 0, ct.addressof(desired)))
+        spacing = self.tile_spacing
+        if u.SendMessageW(self._list_hwnd, 0x1033, 0, 0) != spacing:
+            u.SendMessageW(self._list_hwnd, 0x1035, 0, spacing)
 
     def item_display_name(self, index):
         item = self._folder_view.GetItem(index, ct.byref(IShellItem._iid_)).QueryInterface(IShellItem)
@@ -425,7 +431,8 @@ class DesktopShellView(QWidget):
 
     def _show_item_tooltip(self):
         self._raise_failure()
-        if self._tooltip_index >= 0 and win32gui.WindowFromPoint(win32gui.GetCursorPos()) == self._list_hwnd:
+        if self._tooltip_index >= 0 and win32gui.WindowFromPoint(win32gui.GetCursorPos()) in (
+                self._list_hwnd, self.input_proxy_hwnd):
             QToolTip.showText(QCursor.pos() + QPoint(12, 16), self.item_display_name(self._tooltip_index), self)
 
     def _includes(self, pidl):
@@ -442,8 +449,8 @@ class DesktopShellView(QWidget):
 
     def _resize_native(self):
         if self._view_hwnd:
-            bounds = RECT(0, 0, round(self.width() * self.devicePixelRatioF()),
-                          round(self.height() * self.devicePixelRatioF()))
+            ratio = self.devicePixelRatioF()
+            bounds = RECT(0, 0, round(self.width() * ratio), round(self.height() * ratio))
             checked(u.SetWindowPos(self._view_hwnd, None, 0, 0, bounds.right, bounds.bottom, 0x4 | 0x10))
             self._resize_columns()
 
@@ -504,6 +511,9 @@ class DesktopShellView(QWidget):
                 self._appearance.close()
                 self._appearance = None
             self._column_keys = ()
+            if self._proxy_drop_registered and u.IsWindow(self.input_proxy_hwnd):
+                pythoncom.RevokeDragDrop(self.input_proxy_hwnd)
+            self._proxy_drop_registered = False
             if self._drop_registered and u.IsWindow(self._list_hwnd):
                 pythoncom.RevokeDragDrop(self._list_hwnd)
             self._drop_registered = False
@@ -566,4 +576,6 @@ class DesktopShellView(QWidget):
     def event(self, event):
         if event.type() == QEvent.Type.DeferredDelete:
             self.dispose()
+        elif event.type() == QEvent.Type.DevicePixelRatioChange:
+            self._resize_native()
         return super().event(event)

@@ -10,9 +10,10 @@ from pathlib import Path
 import psutil
 import win32gui
 import win32process
+from desktop_icon_grid import icon_spacing, verify_icon_names, verify_scrollbars_hidden
 from desktop_native_windows import desktop_windows
-from desktop_view_mode_app_check import tile_info
 
+from core.desktop.shell.view import TILE_HEIGHT, TILE_WIDTH
 from core.desktop.style import BOX_BACKGROUND, BOX_FOREGROUND
 from core.utils.win32.bindings.gdi32 import gdi32
 from core.utils.win32.bindings.user32 import user32
@@ -28,14 +29,18 @@ def verify_appearance(view):
         red, green, blue = bytes.fromhex(value[1:])
         assert win32gui.SendMessage(listing, message, 0, 0) == red | green << 8 | blue << 16
     header = win32gui.FindWindowEx(listing, 0, "SysHeader32", None)
-    tiles = win32gui.SendMessage(listing, 0x108F) == 4
+    tiles = win32gui.SendMessage(listing, 0x108F) == 0
     details = not tiles and not bool(win32gui.GetWindowLong(listing, -16) & 0x4000)
     assert bool(header and win32gui.IsWindowVisible(header)) == details
     if tiles:
-        assert tile_info(listing).tile.cx <= round(144 * ct.windll.user32.GetDpiForWindow(listing) / 96)
+        dpi = ct.windll.user32.GetDpiForWindow(listing) / 96
+        width, height = icon_spacing(listing)
+        assert round(64 * dpi) <= width <= round(TILE_WIDTH * dpi)
+        assert height == round(TILE_HEIGHT * dpi)
+        verify_icon_names(listing)
     else:
         assert win32gui.SendMessage(header, 0x1200, 0, 0) == (3 if details else 1)
-    assert not win32gui.GetWindowLong(listing, -16) & 0x100000
+    verify_scrollbars_hidden(listing)
     card = win32gui.GetParent(win32gui.GetParent(view))
     width = win32gui.GetClientRect(card)[2]
     region = gdi32.CreateRectRgn(0, 0, 0, 0)

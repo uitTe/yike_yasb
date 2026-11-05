@@ -1,6 +1,7 @@
 """桌面盒子的颜色与圆角样式。"""
 
 BOX_BACKGROUND = "#1a202c"
+BOX_BACKGROUND_OPACITY = 0.65
 BOX_FOREGROUND = "#edf2fa"
 BOX_CORNER_RADIUS = 12
 

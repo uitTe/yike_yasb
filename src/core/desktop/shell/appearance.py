@@ -5,6 +5,7 @@ from ctypes.wintypes import DWORD, HDC, HWND, LPARAM, POINT, RECT, UINT, WPARAM
 
 import win32con
 import win32gui
+from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QColor
 
 from core.desktop.shell.identity import checked
@@ -70,9 +71,12 @@ class ShellAppearance:
         self.owner = owner
         self.background = colorref(BOX_BACKGROUND)
         self.foreground = colorref(BOX_FOREGROUND)
-        self.header_background = colorref("#222b3a")
+        self.header_background = self.background
         self.brush = win32gui.CreateSolidBrush(self.header_background)
         self.content_brush = win32gui.CreateSolidBrush(self.background)
+        self._scrollbar_timer = QTimer(owner)
+        self._scrollbar_timer.setSingleShot(True)
+        self._scrollbar_timer.timeout.connect(self._erase_scrollbars)
         self.callback = SUBCLASSPROC(self._message)
         self.header = win32gui.SendMessage(owner._list_hwnd, 0x101F)
         self.windows = (owner._view_hwnd, owner._list_hwnd, self.header)
@@ -81,7 +85,9 @@ class ShellAppearance:
 
     def _message(self, window, message, wparam, lparam, identifier, reference):
         if window == self.owner._list_hwnd:
-            if message in (0x1001, 0x1026):
+            if message == 0x1035 and self.owner.view_mode == "tiles":
+                lparam = self.owner.tile_spacing
+            elif message in (0x1001, 0x1026):
                 lparam = self.background
             elif message == 0x108C:
                 wparam = ct.c_size_t(-1).value
@@ -91,24 +97,38 @@ class ShellAppearance:
                     mask |= 0x4400
                 wparam |= mask
                 lparam &= ~mask
+        if window == self.header and message == 0xB:
+            # 表头绘制随当前内容更新，避免 Shell 恢复创建时的显示状态。
+            result = self._default_message(window, message, int(self.owner.details), lparam)
+            user32.ShowWindow(window, 5 if self.owner.details else 0)
+            return result
         if window == self.header and message == 0x46 and not self.owner.details:
             position = ct.cast(lparam, ct.POINTER(WINDOWPOS)).contents
             position.flags = (position.flags | 0x80) & ~0x40
         try:
+            if window == self.owner._list_hwnd and message == 0x85:
+                self._schedule_scrollbars()
+                return 0
+            if window == self.owner._list_hwnd and message == 0x84:
+                result = self._default_message(window, message, wparam, lparam)
+                return 1 if result in (6, 7) else result
             if window == self.owner._list_hwnd and self.owner.view_mode == "tiles":
                 if message == 0x200:
                     hit = LVHITTESTINFO(point=POINT(ct.c_short(lparam).value, ct.c_short(lparam >> 16).value))
                     index = win32gui.SendMessage(window, 0x1012, 0, ct.addressof(hit))
                     self.owner.hover_item(index if hit.flags & 0xE else -1)
-                    track = TRACKMOUSEEVENT(size=ct.sizeof(TRACKMOUSEEVENT), flags=0x2, window=window)
+                    tracking = (self.owner.input_proxy_hwnd if self.owner.input_proxy_hwnd
+                                and win32gui.WindowFromPoint(win32gui.GetCursorPos()) == self.owner.input_proxy_hwnd
+                                else window)
+                    track = TRACKMOUSEEVENT(size=ct.sizeof(TRACKMOUSEEVENT), flags=0x2, window=tracking)
                     checked(user32.TrackMouseEvent(ct.byref(track)))
                 elif message in (0x2A3, 0x201, 0x204, 0x20A):
                     self.owner.hover_item(-1)
             if message != 0x4E or not lparam:
-                return comctl.DefSubclassProc(window, message, wparam, lparam)
+                return self._default_message(window, message, wparam, lparam)
             header = ct.cast(lparam, ct.POINTER(NMHDR)).contents
             if header.code != 0xFFFFFFF4:
-                return comctl.DefSubclassProc(window, message, wparam, lparam)
+                return self._default_message(window, message, wparam, lparam)
             draw = ct.cast(lparam, ct.POINTER(NMCUSTOMDRAW)).contents
             if header.hwndFrom == self.owner._list_hwnd:
                 if draw.stage == 1:
@@ -131,13 +151,43 @@ class ShellAppearance:
                 if draw.stage == 0x10001:
                     self._header_item(draw)
                     return 0x4
-            return comctl.DefSubclassProc(window, message, wparam, lparam)
+            return self._default_message(window, message, wparam, lparam)
         except Exception as error:
             self.owner._report_callback_failure(error)
             return 0
 
+    def _default_message(self, window, message, wparam, lparam):
+        result = comctl.DefSubclassProc(window, message, wparam, lparam)
+        if window == self.owner._list_hwnd and message in (
+                0xF, 0x5, 0x114, 0x115, 0x20A, 0x20E, 0x4E, 0x7D, 0x102F, 0x101E, 0x104D, 0x1008, 0x1009):
+            self._schedule_scrollbars()
+        return result
+
+    def _schedule_scrollbars(self):
+        if not self._scrollbar_timer.isActive():
+            self._scrollbar_timer.start(0)
+
+    def _erase_scrollbars(self):
+        window = self.owner._list_hwnd
+        style = win32gui.GetWindowLong(window, -16)
+        if not style & 0x300000:
+            return
+        left, top, right, bottom = win32gui.GetWindowRect(window)
+        x, y = win32gui.ClientToScreen(window, (0, 0))
+        width, height = win32gui.GetClientRect(window)[2:]
+        dc = win32gui.GetWindowDC(window)
+        checked(dc)
+        try:
+            if style & 0x200000:
+                win32gui.FillRect(dc, (x - left + width, 0, right - left, bottom - top), self.content_brush)
+            if style & 0x100000:
+                win32gui.FillRect(dc, (0, y - top + height, right - left, bottom - top), self.content_brush)
+        finally:
+            win32gui.ReleaseDC(window, dc)
+
     def _ensure_background(self):
         window = self.owner._list_hwnd
+        self._schedule_scrollbars()
         for read, write in ((0x1000, 0x1001), (0x1025, 0x1026)):
             if win32gui.SendMessage(window, read) != self.background:
                 checked(win32gui.SendMessage(window, write, 0, self.background))
@@ -166,6 +216,8 @@ class ShellAppearance:
             win32gui.SetBkMode(draw.hdc, mode)
 
     def close(self):
+        self._scrollbar_timer.stop()
+        self._scrollbar_timer.deleteLater()
         for window in self.windows:
             if win32gui.IsWindow(window):
                 checked(comctl.RemoveWindowSubclass(window, self.callback, id(self)))

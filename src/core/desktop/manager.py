@@ -147,6 +147,7 @@ class DesktopManager(QObject):
                 host.show()
             for card in self.cards.values():
                 if not card.view.is_ready:
+                    card.view._raise_failure()
                     raise RuntimeError("原生文件视图尚未完成创建。")
                 card.refresh(self.organizer.items_for(card.category))
                 card.view.desktop_names = frozenset(item.parsing_name.casefold() for item in snapshot.items)

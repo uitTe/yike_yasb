@@ -114,23 +114,23 @@ widgets:
           show: false
         sliders:
           brightness:
-            icon: "\uE706"
+            icon: ""
             show_slider: false
           volume:
-            icon: "\uE767"
+            icon: ""
             show_source_selector: true
           microphone:
-            icon: "\uEC71"
+            icon: ""
             show_source_selector: true
         quick_actions:
           columns: 2
           actions:
             - id: toggle_mute
               label: 声音静音
-              icon: "\uE74F"
+              icon: ""
             - id: toggle_mic_mute
               label: 麦克风静音
-              icon: "\uE720"
+              icon: ""
   window_tabs:
     type: yasb.taskbar.TaskbarWidget
     options:
@@ -169,8 +169,8 @@ widgets:
   systray:
     type: yasb.systray.SystrayWidget
     options:
-      label_collapsed: "\uE70D"
-      label_expanded: "\uE70E"
+      label_collapsed: ""
+      label_expanded: ""
       icon_size: 20
       show_in_popup: true
       icons_per_row: 6
@@ -186,7 +186,7 @@ widgets:
   home:
     type: yasb.home.HomeWidget
     options:
-      label: "<span>\uE8A9</span>"
+      label: "<span></span>"
       menu_list:
         - title: User Home
           path: "~"
@@ -230,11 +230,11 @@ widgets:
       label_alt: <span>{icon}</span>{level}
       tooltip: true
       icons:
-        muted: "\uE74F"
-        "10": "\uE992"
-        "30": "\uE993"
-        "60": "\uE994"
-        "100": "\uE995"
+        muted: ""
+        "10": ""
+        "30": ""
+        "60": ""
+        "100": ""
       callbacks:
         on_left: toggle_volume_menu
         on_right: toggle_mute
@@ -250,12 +250,12 @@ widgets:
         show_app_icons: true
         show_apps_expanded: false
         app_icons:
-          toggle_down: "\uE972"
-          toggle_up: "\uE971"
+          toggle_down: ""
+          toggle_up: ""
   notifications:
     type: yasb.notifications.NotificationsWidget
     options:
-      label: "<span>\uF2A5</span>"
+      label: "<span></span>"
       label_alt: "{count} notifications"
       hide_empty: true
       tooltip: false
@@ -266,7 +266,7 @@ widgets:
   power_menu:
     type: yasb.power_menu.PowerMenuWidget
     options:
-      label: "<span>\uE712</span>"
+      label: "<span></span>"
       uptime: true
       show_user: true
       menu_style: popup
@@ -303,7 +303,7 @@ widgets:
   cpu:
     type: yasb.cpu.CpuWidget
     options:
-      label: "<span>\uEEA1</span> {info[percent][total]}%"
+      label: "<span></span> {info[percent][total]}%"
       label_alt: "{info[freq][current]} MHz"
       update_interval: 2000
       hide_decimal: true
@@ -320,8 +320,8 @@ widgets:
   memory:
     type: yasb.memory.MemoryWidget
     options:
-      label: "<span>\uE9D9</span> {virtual_mem_free}"
-      label_alt: "<span>\uEFC5</span> VIRT: {virtual_mem_percent}% SWAP: {swap_mem_percent}%"
+      label: "<span></span> {virtual_mem_free}"
+      label_alt: "<span></span> VIRT: {virtual_mem_percent}% SWAP: {swap_mem_percent}%"
       update_interval: 5000
       hide_decimal: true
       callbacks:
@@ -337,7 +337,7 @@ widgets:
   quick_launch:
     type: yasb.quick_launch.QuickLaunchWidget
     options:
-      label: "<span>\uE71E</span>"
+      label: "<span></span>"
       search_placeholder: Search applications...
       max_results: 30
       show_icons: true
@@ -368,7 +368,7 @@ widgets:
   open_meteo:
     type: yasb.open_meteo.OpenMeteoWidget
     options:
-      label: "<span>\uE706</span>{temp}"
+      label: "<span></span>{temp}"
       label_alt: "{location}: Min {min_temp}, Max {max_temp}, Humidity {humidity}"
       tooltip: true
       update_interval: 600
@@ -383,8 +383,8 @@ widgets:
         on_middle: do_nothing
         on_right: toggle_label
       icons:
-        sunnyDay: "\uE706"
-        clearNight: "\uEC46"
+        sunnyDay: ""
+        clearNight: ""
       weather_card:
         blur: true
         alignment: right
@@ -415,8 +415,8 @@ widgets:
       label_alt: <span>{icon}</span> {level}
       mute_text: mute
       icons:
-        normal: "\uEC71"
-        muted: "\uE720"
+        normal: ""
+        muted: ""
       mic_menu:
         blur: true
         round_corners: true
@@ -450,10 +450,10 @@ widgets:
       thumbnail_padding: 10
       thumbnail_edge_fade: true
       icons:
-        prev_track: "\uE892"
-        next_track: "\uE893"
-        play: "\uE768"
-        pause: "\uE769"
+        prev_track: ""
+        next_track: ""
+        play: ""
+        pause: ""
       media_menu:
         blur: true
         round_corners: true
@@ -476,3 +476,4 @@ widgets:
       progress_bar:
         size: 48
         thickness: 5
+      codex_path: C:/Users/sfuit/AppData/Local/OpenAI/Codex/bin/0ab0e7a8f3779036/codex.exe

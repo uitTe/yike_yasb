@@ -163,6 +163,11 @@ async def main_async(app: YASBApplication):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--notification-query"]:
+        from notification_helper import main as notification_main
+
+        notification_main()
+        raise SystemExit(0)
     if len(sys.argv) == 3 and sys.argv[1] == "--desktop-action":
         from cli import CLIHandler
 

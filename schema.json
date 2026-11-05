@@ -910,6 +910,29 @@
       "title": "BarBlurEffect",
       "type": "object"
     },
+    "BarCollapseConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "collapsed_height": {
+          "default": 34,
+          "minimum": 24,
+          "title": "Collapsed Height",
+          "type": "integer"
+        },
+        "start_collapsed": {
+          "default": true,
+          "title": "Start Collapsed",
+          "type": "boolean"
+        }
+      },
+      "title": "BarCollapseConfig",
+      "type": "object"
+    },
     "BarConfig": {
       "additionalProperties": false,
       "properties": {
@@ -991,21 +1014,19 @@
             "auto_hide": false
           }
         },
-        "collapse": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {"type": "boolean", "default": false},
-            "collapsed_height": {"type": "integer", "minimum": 24, "default": 34},
-            "start_collapsed": {"type": "boolean", "default": true}
-          },
-          "default": {"enabled": false, "collapsed_height": 34, "start_collapsed": true}
-        },
         "dimensions": {
           "$ref": "#/$defs/BarDimensions",
           "default": {
             "width": "100%",
             "height": 30
+          }
+        },
+        "collapse": {
+          "$ref": "#/$defs/BarCollapseConfig",
+          "default": {
+            "enabled": false,
+            "collapsed_height": 34,
+            "start_collapsed": true
           }
         },
         "padding": {
@@ -3481,24 +3502,6 @@
         }
       },
       "title": "ClockConfig",
-      "type": "object"
-    },
-    "ClockEntry": {
-      "properties": {
-        "type": {
-          "const": "yasb.clock.ClockWidget",
-          "title": "Type",
-          "type": "string"
-        },
-        "options": {
-          "$ref": "#/$defs/ClockConfig"
-        }
-      },
-      "required": [
-        "type",
-        "options"
-      ],
-      "title": "ClockEntry",
       "type": "object"
     },
     "CodexUsageCallbacksConfig": {
@@ -10437,6 +10440,34 @@
       "title": "OpenMeteoIconsConfig",
       "type": "object"
     },
+    "OpenMeteoLocationConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "default": "",
+          "title": "Name",
+          "type": "string"
+        },
+        "latitude": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude",
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude"
+      ],
+      "title": "OpenMeteoLocationConfig",
+      "type": "object"
+    },
     "OpenMeteoWidgetConfig": {
       "additionalProperties": false,
       "properties": {
@@ -10487,6 +10518,17 @@
           "default": true,
           "title": "Tooltip",
           "type": "boolean"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OpenMeteoLocationConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "icons": {
           "$ref": "#/$defs/OpenMeteoIconsConfig",
@@ -12953,6 +12995,383 @@
         }
       },
       "title": "SystemControlsConfig",
+      "type": "object"
+    },
+    "SystemMonitorCallbacksConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "on_left": {
+          "default": "toggle_menu",
+          "title": "On Left",
+          "type": "string"
+        },
+        "on_middle": {
+          "default": "do_nothing",
+          "title": "On Middle",
+          "type": "string"
+        },
+        "on_right": {
+          "default": "do_nothing",
+          "title": "On Right",
+          "type": "string"
+        }
+      },
+      "title": "SystemMonitorCallbacksConfig",
+      "type": "object"
+    },
+    "SystemMonitorConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "class_name": {
+          "default": "",
+          "title": "Class Name",
+          "type": "string"
+        },
+        "update_interval": {
+          "default": 2000,
+          "maximum": 60000,
+          "minimum": 1000,
+          "title": "Update Interval",
+          "type": "integer"
+        },
+        "menu": {
+          "$ref": "#/$defs/SystemMonitorMenuConfig",
+          "default": {
+            "enabled": true,
+            "blur": true,
+            "round_corners": true,
+            "round_corners_type": "normal",
+            "border_color": "System",
+            "alignment": "right",
+            "direction": "down",
+            "offset_top": 6,
+            "offset_left": 0,
+            "graph_history_size": 60,
+            "show_graph": true,
+            "show_graph_grid": false,
+            "pin_icon": "\ue718",
+            "unpin_icon": "\ue77a"
+          }
+        },
+        "callbacks": {
+          "$ref": "#/$defs/SystemMonitorCallbacksConfig",
+          "default": {
+            "on_left": "toggle_menu",
+            "on_middle": "do_nothing",
+            "on_right": "do_nothing"
+          }
+        },
+        "keybindings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/KeybindingConfig"
+          },
+          "title": "Keybindings",
+          "type": "array"
+        }
+      },
+      "title": "SystemMonitorConfig",
+      "type": "object"
+    },
+    "SystemMonitorEntry": {
+      "properties": {
+        "type": {
+          "const": "yasb.system_monitor.SystemMonitorWidget",
+          "title": "Type",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/SystemMonitorConfig"
+        }
+      },
+      "required": [
+        "type",
+        "options"
+      ],
+      "title": "SystemMonitorEntry",
+      "type": "object"
+    },
+    "SystemMonitorMenuConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "blur": {
+          "default": true,
+          "title": "Blur",
+          "type": "boolean"
+        },
+        "round_corners": {
+          "default": true,
+          "title": "Round Corners",
+          "type": "boolean"
+        },
+        "round_corners_type": {
+          "default": "normal",
+          "title": "Round Corners Type",
+          "type": "string"
+        },
+        "border_color": {
+          "default": "System",
+          "title": "Border Color",
+          "type": "string"
+        },
+        "alignment": {
+          "default": "right",
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ],
+          "title": "Alignment",
+          "type": "string"
+        },
+        "direction": {
+          "default": "down",
+          "enum": [
+            "up",
+            "down"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "offset_top": {
+          "default": 6,
+          "title": "Offset Top",
+          "type": "integer"
+        },
+        "offset_left": {
+          "default": 0,
+          "title": "Offset Left",
+          "type": "integer"
+        },
+        "graph_history_size": {
+          "default": 60,
+          "maximum": 180,
+          "minimum": 10,
+          "title": "Graph History Size",
+          "type": "integer"
+        },
+        "show_graph": {
+          "default": true,
+          "title": "Show Graph",
+          "type": "boolean"
+        },
+        "show_graph_grid": {
+          "default": false,
+          "title": "Show Graph Grid",
+          "type": "boolean"
+        },
+        "pin_icon": {
+          "default": "\ue718",
+          "title": "Pin Icon",
+          "type": "string"
+        },
+        "unpin_icon": {
+          "default": "\ue77a",
+          "title": "Unpin Icon",
+          "type": "string"
+        }
+      },
+      "title": "SystemMonitorMenuConfig",
+      "type": "object"
+    },
+    "SystemStatusConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "label_alt": {
+          "default": "",
+          "title": "Label Alt",
+          "type": "string"
+        },
+        "class_name": {
+          "default": "",
+          "title": "Class Name",
+          "type": "string"
+        },
+        "tooltip": {
+          "default": false,
+          "title": "Tooltip",
+          "type": "boolean"
+        },
+        "popup": {
+          "$ref": "#/$defs/ControlCenterPopupConfig",
+          "default": {
+            "blur": true,
+            "round_corners": true,
+            "round_corners_type": "normal",
+            "border_color": "System",
+            "alignment": "right",
+            "direction": "down",
+            "offset_top": 6,
+            "offset_left": 0
+          }
+        },
+        "sections": {
+          "$ref": "#/$defs/ControlCenterSectionsConfig",
+          "default": {
+            "system_controls": {
+              "lock_icon": "\ue72e",
+              "power_icon": "\ue7e8",
+              "profile_image_size": 28,
+              "settings_icon": "\ue713",
+              "show": true
+            },
+            "quick_actions": {
+              "actions": [
+                {
+                  "command": null,
+                  "icon": "\uf285",
+                  "id": "toggle_dnd",
+                  "label": "Do Not Disturb"
+                },
+                {
+                  "command": null,
+                  "icon": "\ue708",
+                  "id": "toggle_theme",
+                  "label": "Dark Mode"
+                },
+                {
+                  "command": null,
+                  "icon": "\ue765",
+                  "id": "touch_keyboard",
+                  "label": "Keyboard"
+                },
+                {
+                  "command": null,
+                  "icon": "\ue74f",
+                  "id": "toggle_mute",
+                  "label": "Mute"
+                },
+                {
+                  "command": null,
+                  "icon": "\uf12e",
+                  "id": "toggle_mic_mute",
+                  "label": "Mic Mute"
+                },
+                {
+                  "command": null,
+                  "icon": "\ue91b",
+                  "id": "screenshot",
+                  "label": "Screenshot"
+                }
+              ],
+              "columns": 3,
+              "label_position": "default",
+              "show": true
+            },
+            "sliders": {
+              "brightness": {
+                "icon": "\ue706",
+                "show_slider": true,
+                "show_source_selector": false,
+                "source_selector_icon": "\ue972"
+              },
+              "microphone": {
+                "icon": "\ue720",
+                "show_slider": true,
+                "show_source_selector": false,
+                "source_selector_icon": "\ue972"
+              },
+              "show": true,
+              "volume": {
+                "icon": "\ue767",
+                "show_slider": true,
+                "show_source_selector": false,
+                "source_selector_icon": "\ue972"
+              }
+            },
+            "power": {
+              "button_menu_icon": "\ue76c",
+              "power_mode_title": "Power Mode",
+              "power_plan_title": "Power Plan",
+              "show": true
+            },
+            "media": {
+              "icons": {
+                "next_track": "\ue893",
+                "pause": "\ue769",
+                "play": "\ue768",
+                "prev_track": "\ue892"
+              },
+              "show": true,
+              "thumbnail_radius": 8,
+              "thumbnail_size": 64
+            }
+          }
+        },
+        "sections_order": {
+          "default": [
+            "system_controls",
+            "quick_actions",
+            "sliders",
+            "power",
+            "media"
+          ],
+          "items": {
+            "enum": [
+              "system_controls",
+              "quick_actions",
+              "sliders",
+              "power",
+              "media"
+            ],
+            "type": "string"
+          },
+          "title": "Sections Order",
+          "type": "array"
+        },
+        "keybindings": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/KeybindingConfig"
+          },
+          "title": "Keybindings",
+          "type": "array"
+        },
+        "callbacks": {
+          "$ref": "#/$defs/ControlCenterCallbacksConfig",
+          "default": {
+            "on_left": "toggle_menu",
+            "on_middle": "do_nothing",
+            "on_right": "do_nothing"
+          }
+        },
+        "update_interval": {
+          "default": 3000,
+          "maximum": 60000,
+          "minimum": 1000,
+          "title": "Update Interval",
+          "type": "integer"
+        }
+      },
+      "title": "SystemStatusConfig",
+      "type": "object"
+    },
+    "SystemStatusEntry": {
+      "properties": {
+        "type": {
+          "const": "yasb.system_status.SystemStatusWidget",
+          "title": "Type",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/SystemStatusConfig"
+        }
+      },
+      "required": [
+        "type",
+        "options"
+      ],
+      "title": "SystemStatusEntry",
       "type": "object"
     },
     "SystrayPopupConfig": {
@@ -15809,6 +16228,42 @@
       },
       "title": "WslProviderConfig",
       "type": "object"
+    },
+    "__main____ClockEntry__1": {
+      "properties": {
+        "type": {
+          "const": "yasb.clock.ClockWidget",
+          "title": "Type",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/ClockConfig"
+        }
+      },
+      "required": [
+        "type",
+        "options"
+      ],
+      "title": "ClockEntry",
+      "type": "object"
+    },
+    "__main____ClockEntry__2": {
+      "properties": {
+        "type": {
+          "const": "yasb.notification_clock.NotificationClockWidget",
+          "title": "Type",
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/$defs/ClockConfig"
+        }
+      },
+      "required": [
+        "type",
+        "options"
+      ],
+      "title": "ClockEntry",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -15851,6 +16306,11 @@
     "system_colors": {
       "default": false,
       "title": "System Colors",
+      "type": "boolean"
+    },
+    "window_animations": {
+      "default": false,
+      "title": "Window Animations",
       "type": "boolean"
     },
     "tooltip": {
@@ -15905,6 +16365,11 @@
             "round_corners_type": "normal"
           },
           "class_name": "yasb-bar",
+          "collapse": {
+            "collapsed_height": 34,
+            "enabled": false,
+            "start_collapsed": true
+          },
           "context_menu": true,
           "dimensions": {
             "height": 30,
@@ -15944,9 +16409,9 @@
           "window_flags": {
             "always_on_top": false,
             "auto_hide": false,
-            "hide_windows_taskbar": false,
             "hide_on_fullscreen": false,
             "hide_on_maximized": false,
+            "hide_windows_taskbar": false,
             "windows_app_bar": false
           }
         }
@@ -16003,7 +16468,7 @@
             "$ref": "#/$defs/ClaudeUsageEntry"
           },
           {
-            "$ref": "#/$defs/ClockEntry"
+            "$ref": "#/$defs/__main____ClockEntry__1"
           },
           {
             "$ref": "#/$defs/CodexUsageEntry"
@@ -16069,6 +16534,9 @@
             "$ref": "#/$defs/NotificationsEntry"
           },
           {
+            "$ref": "#/$defs/__main____ClockEntry__2"
+          },
+          {
             "$ref": "#/$defs/ObsEntry"
           },
           {
@@ -16091,6 +16559,12 @@
           },
           {
             "$ref": "#/$defs/ServerMonitorEntry"
+          },
+          {
+            "$ref": "#/$defs/SystemMonitorEntry"
+          },
+          {
+            "$ref": "#/$defs/SystemStatusEntry"
           },
           {
             "$ref": "#/$defs/SystrayWidgetEntry"

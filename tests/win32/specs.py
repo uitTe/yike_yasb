@@ -61,8 +61,6 @@ STRUCTS: dict[str, Sdk | Vendored] = {
     "core.desktop.shell.appearance.WINDOWPOS": Sdk(fields=_map(
         window="hwnd", after="hwndInsertAfter", width="cx", height="cy")),
     "core.desktop.shell.native_filter.Header": Vendored("Header"),
-    "core.desktop.shell.view.LVTILEVIEWINFO": Sdk(fields=_map(
-        size="cbSize", mask="dwMask", flags="dwFlags", tile="sizeTile", lines="cLines", margin="rcLabelMargin")),
     "core.utils.win32.structs.FILE_ID_DESCRIPTOR": Sdk(fields=_map(Identifier=Offset("FileId"))),
     "core.utils.win32.structs.FILE_ID_UNION": Vendored("YASB_FILE_ID_UNION"),
     "core.utils.win32.structs.MSG": Sdk(fields=_map(pt_x="pt.x", pt_y="pt.y")),

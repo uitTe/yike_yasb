@@ -331,6 +331,8 @@ user32.SetWindowPlacement.restype = BOOL
 
 user32.GetDpiForWindow.argtypes = [HWND]
 user32.GetDpiForWindow.restype = UINT
+user32.GetScrollPos.argtypes = [HWND, INT]
+user32.GetScrollPos.restype = INT
 
 user32.CreatePopupMenu.argtypes = []
 user32.CreatePopupMenu.restype = HMENU

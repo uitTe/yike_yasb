@@ -227,7 +227,7 @@ class DateNotificationPopup(PopupWidget):
         if self._snapshot is not None and self._snapshot == snapshot:
             return
         self._snapshot = snapshot
-        self.clear_button.setEnabled(snapshot is not None and snapshot.allowed and bool(snapshot.records))
+        self.clear_button.setEnabled(bool(snapshot is not None and snapshot.allowed and snapshot.records))
         content = QWidget()
         layout = QVBoxLayout(content)
         layout.setContentsMargins(0, 0, 4, 0)
@@ -236,13 +236,16 @@ class DateNotificationPopup(PopupWidget):
             text = (
                 "正在读取通知…"
                 if snapshot is None
-                else ("没有新通知" if snapshot.allowed else "请在 Windows 设置中允许 YASB 访问通知。")
+                else (f"通知读取失败：{snapshot.error}" if snapshot.error is not None
+                      else "没有新通知" if snapshot.allowed else "请在 Windows 设置中允许 YASB 访问通知。")
             )
             empty = label(text, "empty-notifications", content)
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty.setWordWrap(True)
             layout.addWidget(empty, 1)
-            if snapshot is not None and not snapshot.allowed:
+            if snapshot is not None and snapshot.error is not None:
+                layout.addWidget(button("重新读取", "重新读取通知", self.service.refresh, content))
+            elif snapshot is not None and not snapshot.allowed:
                 layout.addWidget(button("通知访问设置", "打开通知访问设置", self._open_access_settings, content))
         else:
             for record in snapshot.records:

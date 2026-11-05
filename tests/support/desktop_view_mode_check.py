@@ -12,6 +12,8 @@ import qasync
 import win32api
 import win32gui
 from desktop_background_menu import invoke_background
+from desktop_icon_grid import icon_spacing, verify_icon_names, verify_scrollbars_hidden
+from desktop_transparency_probe import verify_transparency
 from desktop_window_events import WindowEvents
 from explorer_desktop import ExplorerDesktop
 from PyQt6.QtCore import Qt, QTimer
@@ -23,7 +25,7 @@ from win32com.client import Dispatch
 from core.desktop.manager import DesktopManager
 from core.desktop.models import BoxViewMode
 from core.desktop.services import SharedServices
-from core.desktop.shell.view import LVTILEVIEWINFO, TILE_WIDTH
+from core.desktop.shell.view import TILE_HEIGHT, TILE_WIDTH
 from core.utils.controller import start_cli_server, stop_cli_server
 from core.utils.win32.bindings.user32 import user32
 from core.validation.config import YasbConfig
@@ -68,18 +70,20 @@ def choose_mode(card, mode):
 def verify_mode(card, mode, count):
     native = card.view
     native._raise_failure()
-    assert tuple(native._folder_view.GetViewModeAndIconSize()) == ((6, 48) if mode == BoxViewMode.TILES else (4, 24))
-    assert win32gui.SendMessage(native._list_hwnd, 0x108F) == (4 if mode == BoxViewMode.TILES else 1)
+    assert tuple(native._folder_view.GetViewModeAndIconSize()) == ((1, 48) if mode == BoxViewMode.TILES else (4, 24))
+    assert win32gui.SendMessage(native._list_hwnd, 0x108F) == (0 if mode == BoxViewMode.TILES else 1)
     assert native._folder_view.ItemCount(2) == count
     header = win32gui.SendMessage(native._list_hwnd, 0x101F)
     assert bool(win32gui.IsWindowVisible(header)) == native.details
     if mode == BoxViewMode.LIST:
         assert win32gui.SendMessage(header, 0x1200) == (3 if native.details else 1)
     else:
-        info = LVTILEVIEWINFO(size=ct.sizeof(LVTILEVIEWINFO), mask=3)
-        assert user32.SendMessageW(native._list_hwnd, 0x10A3, 0, ct.addressof(info))
-        assert info.tile.cx <= round(TILE_WIDTH * native.devicePixelRatioF())
-        assert not win32gui.GetWindowLong(native._list_hwnd, -16) & (0x800 | 0x100000)
+        width, height = icon_spacing(native._list_hwnd)
+        assert round(64 * native.devicePixelRatioF()) <= width <= round(TILE_WIDTH * native.devicePixelRatioF())
+        assert height == round(TILE_HEIGHT * native.devicePixelRatioF())
+        verify_icon_names(native._list_hwnd)
+        assert not win32gui.GetWindowLong(native._list_hwnd, -16) & 0x800
+    verify_scrollbars_hidden(native._list_hwnd)
     assert native.drop_target is not None and native._drop_registered
 
 
@@ -100,7 +104,7 @@ async def verify_tooltip(card):
     desktop_shell.MinimizeAll()
     try:
         await asyncio.sleep(0.3)
-        assert win32gui.WindowFromPoint(point) == native._list_hwnd
+        assert win32gui.WindowFromPoint(point) in (native._list_hwnd, native.input_proxy_hwnd)
         left, top, _right, _bottom = win32gui.GetWindowRect(int(card.winId()))
         win32api.SetCursorPos((left + 24, top + 16))
         await asyncio.sleep(0.2)
@@ -163,10 +167,12 @@ async def verify(root):
         await manager.initialize()
         print("stage: switch menus", flush=True)
         await asyncio.sleep(0.5)
+        result.update(await verify_transparency(manager))
         windows = {key: (int(card.winId()), card.view._view_hwnd, card.view._list_hwnd)
                    for key, card in manager.cards.items()}
         events = WindowEvents(window for group in windows.values() for window in group)
         counts = {key: card.view._folder_view.ItemCount(2) for key, card in manager.cards.items()}
+        original_modes = {key: card.box.view_mode for key, card in manager.cards.items()}
         for position, (key, card) in enumerate(tuple(manager.cards.items())):
             selected = min(counts[key], 1)
             if selected:
@@ -179,7 +185,7 @@ async def verify(root):
                 assert win32gui.SendMessage(card.view._list_hwnd, 0x1032) == selected
                 assert manager.store.read(manager._work_areas, card.editor.minimum_size).state == card.editor.state
                 result["switches"] += 1
-            assert all(other.box.view_mode == BoxViewMode.LIST
+            assert all(other.box.view_mode == original_modes[other.category]
                        for other in tuple(manager.cards.values())[position + 1:])
         card = next(iter(manager.cards.values()))
         geometry = card.geometry()
