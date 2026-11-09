@@ -26,10 +26,17 @@ def invoke_background(explorer, label):
         points = [(x, y) for _monitor, _dc, area in win32api.EnumDisplayMonitors()
                   for y in range(area[3] - 64, area[1] + 64, -96)
                   for x in range(area[0] + 64, area[2] - 64, 96)]
-        point = next(point for point in points if win32gui.WindowFromPoint(point) == explorer.listing
-                     and not any(rect.left <= win32gui.ScreenToClient(explorer.listing, point)[0] < rect.right
-                                 and rect.top <= win32gui.ScreenToClient(explorer.listing, point)[1] < rect.bottom
-                                 for rect in icons))
+        deadline = time.monotonic() + 5
+        while True:
+            point = next((point for point in points if win32gui.WindowFromPoint(point) == explorer.listing
+                          and not any(rect.left <= win32gui.ScreenToClient(explorer.listing, point)[0] < rect.right
+                                      and rect.top <= win32gui.ScreenToClient(explorer.listing, point)[1] < rect.bottom
+                                      for rect in icons)), None)
+            if point is not None:
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Explorer 桌面空白区域尚未可以接收鼠标操作。")
+            time.sleep(0.1)
         win32api.SetCursorPos(point)
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0)
         win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0)

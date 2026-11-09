@@ -50,6 +50,23 @@ static LRESULT CALLBACK ViewProc(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR
 static DWORD WINAPI WatchOwner(void*);
 static void Require(bool value) { if (!value) throw_hresult(E_UNEXPECTED); }
 
+static void RemoveBackgroundMenu(DWORD owner) {
+    for (const auto* verb : {L"YASBYike.NewBox", L"YASBYike.Arrange"}) {
+        const std::wstring path = std::wstring(L"Software\\Classes\\DesktopBackground\\Shell\\") + verb;
+        HKEY key = nullptr;
+        const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_QUERY_VALUE, &key);
+        if (opened == ERROR_FILE_NOT_FOUND) continue;
+        check_hresult(HRESULT_FROM_WIN32(opened));
+        DWORD registeredOwner = 0, bytes = sizeof(registeredOwner);
+        const LSTATUS queried = RegGetValueW(key, nullptr, L"YASBOwner", RRF_RT_REG_DWORD, nullptr,
+                                             &registeredOwner, &bytes);
+        RegCloseKey(key);
+        check_hresult(HRESULT_FROM_WIN32(queried));
+        if (registeredOwner == owner) check_hresult(HRESULT_FROM_WIN32(RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str())));
+    }
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+}
+
 class DesktopFilter {
 public:
     HWND window{}, listing{};
@@ -230,7 +247,7 @@ public:
         if (viewAttached) { RemoveWindowSubclass(window, ViewProc, SubclassId); viewAttached = false; }
     }
 
-    void InstallBackgroundMenu(const JsonArray& commands) {
+    JsonArray InstallBackgroundMenu(const JsonArray& commands) {
         Require(commands.Size() == 2);
         const wchar_t* verbs[] = {L"YASBYike.NewBox", L"YASBYike.Arrange"};
         const wchar_t* labels[] = {L"新建盒子", L"整理桌面"};
@@ -252,22 +269,23 @@ public:
             setText(command.value, nullptr, commands.GetAt(index).GetString().c_str());
         }
         SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        JsonArray registered;
+        for (const auto* verb : verbs) {
+            const std::wstring path = std::wstring(L"Software\\Classes\\DesktopBackground\\Shell\\") + verb;
+            DWORD registeredOwner = 0, bytes = sizeof(registeredOwner);
+            check_hresult(HRESULT_FROM_WIN32(RegGetValueW(HKEY_CURRENT_USER, path.c_str(), L"YASBOwner",
+                RRF_RT_REG_DWORD, nullptr, &registeredOwner, &bytes)));
+            Require(registeredOwner == owner);
+            JsonObject entry;
+            entry.Insert(L"owner", JsonValue::CreateNumberValue(registeredOwner));
+            entry.Insert(L"path", JsonValue::CreateStringValue(path));
+            registered.Append(entry);
+        }
+        return registered;
     }
 
     void Restore() {
-        for (const auto* verb : {L"YASBYike.NewBox", L"YASBYike.Arrange"}) {
-            const std::wstring path = std::wstring(L"Software\\Classes\\DesktopBackground\\Shell\\") + verb;
-            HKEY key = nullptr;
-            const LSTATUS opened = RegOpenKeyExW(HKEY_CURRENT_USER, path.c_str(), 0, KEY_QUERY_VALUE, &key);
-            if (opened == ERROR_FILE_NOT_FOUND) continue;
-            check_hresult(HRESULT_FROM_WIN32(opened));
-            DWORD registeredOwner = 0, bytes = sizeof(registeredOwner);
-            const LSTATUS queried = RegGetValueW(key, nullptr, L"YASBOwner", RRF_RT_REG_DWORD, nullptr,
-                                                 &registeredOwner, &bytes);
-            RegCloseKey(key);
-            check_hresult(HRESULT_FROM_WIN32(queried));
-            if (registeredOwner == owner) check_hresult(HRESULT_FROM_WIN32(RegDeleteTreeW(HKEY_CURRENT_USER, path.c_str())));
-        }
+        RemoveBackgroundMenu(owner);
         excluded.clear();
         Sync();
         RemoveCallbacks();
@@ -367,8 +385,7 @@ static void Command(HWND window, DWORD owner, DWORD command, DWORD sequence) {
                 Detach();
                 Reply(header, S_OK);
             } else if (command == 6) {
-                controller->InstallBackgroundMenu(JsonArray::Parse(input));
-                Reply(header, S_OK);
+                Reply(header, S_OK, controller->InstallBackgroundMenu(JsonArray::Parse(input)).Stringify());
             } else {
                 throw_hresult(E_INVALIDARG);
             }
@@ -417,4 +434,13 @@ extern "C" __declspec(dllexport) LRESULT CALLBACK DesktopFilterProc(int code, WP
         }
     }
     return CallNextHookEx(nullptr, code, parameter, data);
+}
+
+extern "C" __declspec(dllexport) HRESULT DesktopFilterRemoveMenu(DWORD owner) noexcept {
+    try {
+        RemoveBackgroundMenu(owner);
+        return S_OK;
+    } catch (...) {
+        return to_hresult();
+    }
 }

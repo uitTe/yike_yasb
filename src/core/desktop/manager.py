@@ -13,7 +13,7 @@ from core.desktop.cards.zone_card import ZoneCard
 from core.desktop.layout.boxes import BoxLayoutStore
 from core.desktop.organizer import DesktopOrganizer
 from core.desktop.shell.background_menu import DesktopBackgroundMenu
-from core.desktop.shell.native_filter import NativeDesktopFilter
+from core.desktop.shell.native_filter import ExplorerUnavailableError, NativeDesktopFilter
 from core.desktop.style import DESKTOP_STYLES
 from core.desktop.tidy.index import DesktopIndex
 from core.desktop.window.band import HostBand
@@ -21,6 +21,7 @@ from core.desktop.window.hook import DesktopHook
 from core.desktop.window.host import DesktopHost
 from core.desktop.window.screenspace import ScreenSpace
 from core.events.service import EventService
+from core.utils.win32.bindings.user32 import get_window_thread_process_id, user32
 from core.utils.win32.desktop import find_desktop_view
 from core.validation.desktop import validate_runtime
 
@@ -49,6 +50,9 @@ class DesktopManager(QObject):
         self._startup_error = None
         self._failure_task = None
         self._shutdown_task = None
+        self.recovering = False
+        self._recovery_task = None
+        self._ready_explorer = 0
         self._screen_connections = []
         self._screen_hooks_connected = False
         self._drained = False
@@ -83,20 +87,22 @@ class DesktopManager(QObject):
         saved = await asyncio.to_thread(self.store.read, self._work_areas, minimum)
         for key, host in self._hosts.items():
             self._work_areas[key] = QRect(host.monitor.screen.availableGeometry())
-        self.projection = NativeDesktopFilter(self)
-        self.projection.failed.connect(self._runtime_failed)
+        self.projection = await NativeDesktopFilter.create(self)
+        projection = self.projection
+        self.projection.failed.connect(partial(self._projection_failed, projection))
         self.index = DesktopIndex(self.projection.read_items)
         self.organizer = DesktopOrganizer(self.index, saved.state, self.store, self._work_areas, minimum, self)
         self.organizer.about_to_change.connect(self.finish_interactions)
         self.organizer.updated.connect(self._apply_snapshot)
         self.organizer.space_insufficient.connect(self._space_insufficient)
-        self.index.failed.connect(self._runtime_failed)
-        self.hook = DesktopHook(self.band)
+        self.index.failed.connect(partial(self._projection_failed, projection))
+        if self.hook is None:
+            self.hook = DesktopHook(self.band)
+            self.hook.explorer_restarted.connect(self._explorer_restarted)
         desktop_view = find_desktop_view()
         if desktop_view is None:
-            raise RuntimeError("Explorer 桌面视图不可用。")
+            raise ExplorerUnavailableError("Explorer 桌面视图不可用。")
         self._desktop_view = desktop_view.view
-        self.hook.explorer_restarted.connect(self._explorer_restarted)
         QApplication.instance().screenAdded.connect(self._schedule_reflow)
         QApplication.instance().screenRemoved.connect(self._schedule_reflow)
         self._screen_hooks_connected = True
@@ -105,9 +111,11 @@ class DesktopManager(QObject):
 
     async def finish_startup(self):
         if self.stopping:
-            raise RuntimeError("桌面整理正在停止。")
+            return
         self.index.start()
         await asyncio.wait_for(self._index_ready.wait(), 20)
+        if self.stopping:
+            return
         if self._startup_error is not None:
             raise self._startup_error
         self.band.timer.start()
@@ -199,11 +207,11 @@ class DesktopManager(QObject):
             QMessageBox.information(self.hosts[0], "整理桌面", message)
 
     def _schedule_reflow(self, *_args):
-        if not self.stopping and self.organizer is not None:
+        if not self.stopping and not self.recovering and self.organizer is not None:
             self._reflow_timer.start(100)
 
     def _refresh_screens(self):
-        if self.stopping:
+        if self.stopping or self.recovering:
             return
         try:
             self.finish_interactions()
@@ -218,7 +226,16 @@ class DesktopManager(QObject):
             self._runtime_failed(error)
 
     def _explorer_restarted(self):
+        if self.stopping:
+            return
         current = find_desktop_view()
+        if self.recovering:
+            self._ready_explorer = get_window_thread_process_id(current.view)[1] if current else 0
+            return
+        if self.projection is not None and self.projection._explorer_exited():
+            self._runtime_failed(ExplorerUnavailableError("Explorer 进程已经结束，正在等待桌面恢复。"))
+            self._ready_explorer = get_window_thread_process_id(current.view)[1] if current else 0
+            return
         if current is not None and not self.ready:
             self._desktop_view = current.view
             self.band.schedule()
@@ -228,7 +245,22 @@ class DesktopManager(QObject):
         else:
             self.band.schedule()
 
+    def _projection_failed(self, projection, error):
+        if projection is self.projection:
+            self._runtime_failed(error)
+
     def _runtime_failed(self, error):
+        if self.stopping:
+            return
+        lost_explorer = isinstance(error, ExplorerUnavailableError) or (
+            self.projection is not None and self.projection._explorer_exited())
+        if lost_explorer and (self.ready or self.recovering):
+            if self.recovering:
+                self._startup_error = ExplorerUnavailableError(str(error))
+                self._index_ready.set()
+            else:
+                self._start_explorer_recovery()
+            return
         if self._startup_error is not None:
             return
         self._startup_error = error
@@ -240,6 +272,59 @@ class DesktopManager(QObject):
         for host in self.hosts:
             host.hide()
         if self.ready and self._failure_task is None:
+            self._failure_task = asyncio.create_task(self._stop_after_failure())
+
+    def _start_explorer_recovery(self):
+        self.recovering = True
+        self._ready_explorer = 0
+        self.ready = False
+        self._reflow_timer.stop()
+        self.organizer.stop()
+        for card in self.cards.values():
+            card.hide()
+        for host in self.hosts:
+            host.hide()
+        logging.info("Explorer 已结束，桌面整理正在等待新桌面，顶部栏和 Dock 继续运行。")
+        self.status_changed.emit("Explorer 正在重启，桌面整理等待恢复。")
+        self._recovery_task = asyncio.create_task(self._recover_explorer())
+        self._recovery_task.add_done_callback(self._recovery_finished)
+
+    async def _recover_explorer(self):
+        while not self.stopping:
+            await self._shutdown(keep_explorer_hook=True)
+            while not self.stopping:
+                desktop = find_desktop_view()
+                listing = user32.FindWindowExW(desktop.view, 0, "SysListView32", None) if desktop else 0
+                if listing and get_window_thread_process_id(desktop.view)[1] == self._ready_explorer:
+                    break
+                await asyncio.sleep(0.25)
+            if self.stopping:
+                return
+            self._drained = False
+            self.layout_saved = False
+            self._startup_error = None
+            self._index_ready.clear()
+            try:
+                await self.initialize()
+            except ExplorerUnavailableError:
+                continue
+            if self.stopping:
+                return
+            self.recovering = False
+            logging.info("Explorer 重启后桌面整理已恢复，显示器 %s 个，文件盒子 %s 个。", len(self.hosts), len(self.cards))
+            self.status_changed.emit("桌面整理已恢复。")
+            return
+
+    def _recovery_finished(self, task):
+        if task is not self._recovery_task:
+            return
+        self.recovering = False
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            logging.error("桌面整理恢复失败：%s", error, exc_info=(type(error), error, error.__traceback__))
+            self.status_changed.emit(str(error))
             self._failure_task = asyncio.create_task(self._stop_after_failure())
 
     async def _stop_after_failure(self):
@@ -259,12 +344,18 @@ class DesktopManager(QObject):
         self.ready = False
         EventService().unregister_event("handle_desktop_cli", self.command_requested)
         self._reflow_timer.stop()
+        if self.recovering:
+            self._index_ready.set()
         if self.organizer is not None:
             self.organizer.stop()
 
     async def drain(self):
+        if self._recovery_task is not None and asyncio.current_task() is not self._recovery_task:
+            await asyncio.wait((self._recovery_task,))
         if self._drained:
             return
+        if self.organizer is not None:
+            self.organizer.stop()
         self.finish_interactions()
         if self.organizer is not None and self.organizer.editor is not None:
             self.organizer.editor.commit()
@@ -294,14 +385,16 @@ class DesktopManager(QObject):
 
     async def shutdown(self):
         self.begin_stop()
-        if self._shutdown_task is None:
+        if self._shutdown_task is None or self._shutdown_task.done():
             self._shutdown_task = asyncio.create_task(self._shutdown())
         await asyncio.shield(self._shutdown_task)
 
-    async def _shutdown(self):
+    async def _shutdown(self, *, keep_explorer_hook=False):
+        if self.organizer is not None:
+            self.organizer.stop()
         await self.drain()
         self.band.timer.stop()
-        if self.hook is not None:
+        if self.hook is not None and not keep_explorer_hook:
             self.hook.stop()
             self.hook = None
         app = QApplication.instance()
@@ -312,4 +405,8 @@ class DesktopManager(QObject):
         self._close_windows()
         if self.projection is not None:
             self.projection.close()
+            self.projection.deleteLater()
             self.projection = None
+        if self.organizer is not None:
+            self.organizer.deleteLater()
+            self.organizer = None

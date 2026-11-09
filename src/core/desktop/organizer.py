@@ -122,5 +122,7 @@ class DesktopOrganizer(QObject):
         self._commit(state.model_copy(update={"memberships": state.memberships | dict.fromkeys(names, category)}))
 
     def stop(self):
+        if self._stopped:
+            return
         self._stopped = True
         self.index.changed.disconnect(self._apply_snapshot)
