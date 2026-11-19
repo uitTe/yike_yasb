@@ -7,6 +7,7 @@ from pathlib import Path
 from sys import argv
 from types import FrameType, TracebackType
 
+import pywintypes
 import qasync  # pyright: ignore[reportMissingTypeStubs]
 
 from core.application import YASBApplication
@@ -26,6 +27,26 @@ from core.utils.win32.bindings.user32 import GetShellWindow, get_window_thread_p
 from core.watcher import create_observer
 from env import load_env, set_font_engine
 from settings import DEFAULT_DESKTOP_DATA_DIRECTORY, IS_FROZEN
+
+
+def exception_hook(_exctype: type, value: BaseException, _traceback: TracebackType | None):
+    """运行期间隔离系统操作异常，保留事件订阅和其他组件。"""
+    logging.error("Unhandled exception", exc_info=(_exctype, value, _traceback))
+    app = YASBApplication.instance()
+    if isinstance(app, YASBApplication) and app.loop is not None and app.shutdown_coordinator is not None:
+        coordinator = app.shutdown_coordinator
+        if isinstance(value, (OSError, pywintypes.error)) and coordinator.state == "RUNNING" and coordinator.startup_done.is_set():
+            logging.warning("系统操作失败，当前回调已终止，YASB 继续运行。")
+            return
+        if coordinator.state != "STOPPED":
+            EventService().clear()
+            app.exit_code = 1
+            from core.utils.controller import exit_application
+
+            exit_application("未处理异常触发统一停止。")
+            return
+    EventService().clear()
+    sys.exit(1)
 
 
 def main():
@@ -97,15 +118,20 @@ async def main_async(app: YASBApplication):
     app.shutdown_coordinator.startup_done.clear()
 
     async def start_runtime():
-        nonlocal observer, tray_manager
-        if desktop is not None:
-            await desktop.prepare()
+        nonlocal observer, tray_manager, desktop
         manager.initialize_bars(init=True, start_services=False)
-        if desktop is not None:
-            await desktop.initialize(defer_ready=True)
         manager.start_services()
         if desktop is not None:
-            await desktop.finish_startup()
+            try:
+                await desktop.prepare()
+                await desktop.initialize()
+            except Exception:
+                logging.exception("桌面整理初始化失败，顶部栏和 Dock 继续运行。")
+                await desktop.shutdown()
+                manager.desktop_manager = None
+                app.shutdown_coordinator.desktop = None
+                desktop.deleteLater()
+                desktop = None
         # Initialise file watcher if needed
         observer = create_observer(manager) if config.watch_config or config.watch_stylesheet else None
         if observer:
@@ -188,19 +214,6 @@ if __name__ == "__main__":
     init_logger()
     load_env()
     set_font_engine()
-
-    def exception_hook(_exctype: type, value: BaseException, _traceback: TracebackType | None):
-        EventService().clear()
-        logging.error("Unhandled exception", exc_info=value)
-        app = YASBApplication.instance()
-        if isinstance(app, YASBApplication) and app.loop is not None and app.shutdown_coordinator is not None:
-            if app.shutdown_coordinator.state != "STOPPED":
-                app.exit_code = 1
-                from core.utils.controller import exit_application
-
-                exit_application("未处理异常触发统一停止。")
-                return
-        sys.exit(1)
 
     sys.excepthook = exception_hook
 

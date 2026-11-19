@@ -21,7 +21,7 @@ from core.desktop.window.hook import DesktopHook
 from core.desktop.window.host import DesktopHost
 from core.desktop.window.screenspace import ScreenSpace
 from core.events.service import EventService
-from core.utils.win32.bindings.user32 import get_window_thread_process_id, user32
+from core.utils.win32.bindings.user32 import user32
 from core.utils.win32.desktop import find_desktop_view
 from core.validation.desktop import validate_runtime
 
@@ -45,14 +45,13 @@ class DesktopManager(QObject):
         self.command_requested.connect(self._desktop_command, Qt.ConnectionType.QueuedConnection)
         EventService().register_event("handle_desktop_cli", self.command_requested)
         self.ready = self.stopping = self.layout_saved = False
-        self.stop_application = None
         self._index_ready = asyncio.Event()
         self._startup_error = None
         self._failure_task = None
         self._shutdown_task = None
         self.recovering = False
         self._recovery_task = None
-        self._ready_explorer = 0
+        self._recovery_wake = asyncio.Event()
         self._screen_connections = []
         self._screen_hooks_connected = False
         self._drained = False
@@ -230,11 +229,9 @@ class DesktopManager(QObject):
             return
         current = find_desktop_view()
         if self.recovering:
-            self._ready_explorer = get_window_thread_process_id(current.view)[1] if current else 0
             return
         if self.projection is not None and self.projection._explorer_exited():
             self._runtime_failed(ExplorerUnavailableError("Explorer 进程已经结束，正在等待桌面恢复。"))
-            self._ready_explorer = get_window_thread_process_id(current.view)[1] if current else 0
             return
         if current is not None and not self.ready:
             self._desktop_view = current.view
@@ -276,7 +273,6 @@ class DesktopManager(QObject):
 
     def _start_explorer_recovery(self):
         self.recovering = True
-        self._ready_explorer = 0
         self.ready = False
         self._reflow_timer.stop()
         self.organizer.stop()
@@ -290,12 +286,13 @@ class DesktopManager(QObject):
         self._recovery_task.add_done_callback(self._recovery_finished)
 
     async def _recover_explorer(self):
+        failures = 0
         while not self.stopping:
             await self._shutdown(keep_explorer_hook=True)
             while not self.stopping:
                 desktop = find_desktop_view()
                 listing = user32.FindWindowExW(desktop.view, 0, "SysListView32", None) if desktop else 0
-                if listing and get_window_thread_process_id(desktop.view)[1] == self._ready_explorer:
+                if listing:
                     break
                 await asyncio.sleep(0.25)
             if self.stopping:
@@ -306,7 +303,15 @@ class DesktopManager(QObject):
             self._index_ready.clear()
             try:
                 await self.initialize()
-            except ExplorerUnavailableError:
+            except (ExplorerUnavailableError, OSError) as error:
+                failures += 1
+                delay = min(2 ** min(failures, 5), 30)
+                logging.warning("桌面连接尚未恢复，%s 秒后重新连接：%s", delay, error)
+                self.status_changed.emit("桌面整理正在重新连接，顶部栏和 Dock 继续运行。")
+                try:
+                    await asyncio.wait_for(self._recovery_wake.wait(), delay)
+                except TimeoutError:
+                    pass
                 continue
             if self.stopping:
                 return
@@ -328,10 +333,9 @@ class DesktopManager(QObject):
             self._failure_task = asyncio.create_task(self._stop_after_failure())
 
     async def _stop_after_failure(self):
-        if self.stop_application is not None:
-            await self.stop_application()
-        else:
-            await self.shutdown()
+        self.ready = False
+        logging.warning("桌面整理已暂停，顶部栏和 Dock 继续运行。")
+        await self.shutdown()
 
     def set_stylesheet(self, stylesheet):
         self.stylesheet = stylesheet
@@ -341,6 +345,7 @@ class DesktopManager(QObject):
         if self.stopping:
             return
         self.stopping = True
+        self._recovery_wake.set()
         self.ready = False
         EventService().unregister_event("handle_desktop_cli", self.command_requested)
         self._reflow_timer.stop()

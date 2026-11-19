@@ -2,6 +2,7 @@ import ctypes
 import os
 from ctypes.wintypes import DWORD, POINT, RECT
 
+import pywintypes
 import win32service
 from PyQt6.QtCore import QObject, QTimer, pyqtSlot
 
@@ -35,10 +36,18 @@ def input_desktop_active():
             return False
         raise ctypes.WinError(error)
     try:
-        current = user32.GetThreadDesktop(GetCurrentThreadId())
-        if not current:
-            raise ctypes.WinError(ctypes.get_last_error())
-        return win32service.GetUserObjectInformation(desktop, 2) == win32service.GetUserObjectInformation(current, 2)
+        try:
+            current = user32.GetThreadDesktop(GetCurrentThreadId())
+            if not current:
+                error = ctypes.get_last_error()
+                if error == 5:
+                    return False
+                raise ctypes.WinError(error)
+            return win32service.GetUserObjectInformation(desktop, 2) == win32service.GetUserObjectInformation(current, 2)
+        except (OSError, pywintypes.error) as error:
+            if getattr(error, "winerror", None) == 5:
+                return False
+            raise
     finally:
         if not user32.CloseDesktop(desktop):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -51,6 +60,7 @@ class DockWindowController(QObject):
         self._desktop_band = desktop_band
         self._revealed = None
         self._desktop_visible = False
+        self._disabled = False
         self._foreground = GetForegroundWindow()
         self._listener = WinKeyListener(self)
         self._listener.pressed.connect(self._on_win_key)
@@ -68,6 +78,10 @@ class DockWindowController(QObject):
     def stop(self):
         self._timer.stop()
         self._listener.stop()
+
+    def disable(self):
+        self._disabled = True
+        self._timer.stop()
 
     @pyqtSlot(str)
     def _fail(self, message):
@@ -209,6 +223,9 @@ class DockWindowController(QObject):
 
     @pyqtSlot()
     def _on_win_key(self):
+        if self._disabled:
+            start_menu()
+            return
         if not input_desktop_active():
             return
         self._sync()
@@ -227,6 +244,8 @@ class DockWindowController(QObject):
 
     @pyqtSlot(int, int)
     def _on_mouse_pressed(self, x, y):
+        if self._disabled:
+            return
         if self._revealed is not None:
             hit = user32.WindowFromPoint(POINT(x, y))
             _, pid = get_window_thread_process_id(hit)
@@ -234,6 +253,8 @@ class DockWindowController(QObject):
                 self._lower()
 
     def _sync(self):
+        if self._disabled:
+            return
         if not input_desktop_active():
             return
         foreground = GetForegroundWindow()

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import ctypes as ct
 import json
+import logging
 import mmap
 import os
 import sys
@@ -47,6 +48,8 @@ kernel.FreeLibrary.restype = ct.c_int
 
 
 def check_hresult(result):
+    if result & 0xFFFFFFFF in (0x80070015, 0x80010108, 0x80010007, 0x800401FD, 0x800706BA):
+        raise ExplorerUnavailableError(f"Explorer 桌面连接尚未就绪：{result & 0xFFFFFFFF:#x}")
     if result < 0:
         raise OSError(f"Explorer 项目显示处理失败：{result & 0xFFFFFFFF:#x}")
 
@@ -96,13 +99,28 @@ class NativeDesktopFilter(QObject):
         try:
             self._request(1)
         finally:
-            if not user.UnhookWindowsHookEx(hook):
-                raise ct.WinError(ct.get_last_error())
+            ct.set_last_error(0)
+            unhooked = user.UnhookWindowsHookEx(hook)
+            error_code = ct.get_last_error()
+            if not unhooked and not self._explorer_exited():
+                error = ct.WinError(error_code or 1404)
+                if sys.exception() is None:
+                    raise error
+                logging.warning("原生桌面初始化失败后无法注销钩子：%s", error)
 
     @classmethod
     async def create(cls, parent=None):
         native = cls(parent, defer_install=True)
-        await asyncio.to_thread(native._install)
+        try:
+            await asyncio.to_thread(native._install)
+        except Exception:
+            try:
+                native.close()
+            except Exception:
+                logging.exception("释放未完成初始化的桌面显示模块失败。")
+            else:
+                native.deleteLater()
+            raise
         native._poll.start()
         return native
 
@@ -138,6 +156,8 @@ class NativeDesktopFilter(QObject):
                 if response.done:
                     if response.sequence != self._sequence or response.magic != MAGIC:
                         raise ValueError("Explorer 返回的桌面显示消息身份无效。")
+                    if command == 1 and response.result < 0:
+                        self._detached = True
                     check_hresult(response.result)
                     if response.bytes > MAPPING_SIZE - ct.sizeof(Header) or response.bytes % 2:
                         raise ValueError("Explorer 返回的桌面显示消息长度无效。")

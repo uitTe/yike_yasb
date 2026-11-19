@@ -41,8 +41,6 @@ class ShutdownCoordinator:
         self._diagnostics = []
         self.startup_done = asyncio.Event()
         self.startup_done.set()
-        if desktop is not None:
-            desktop.stop_application = lambda: self.request(ControlAction.EXIT)
 
     async def request(self, action: ControlAction, *, reply=None):
         if reply is not None:

@@ -115,6 +115,17 @@ def fit_window_to_monitor(
     hwnd: int, reference_hwnd: int, normal_position: tuple[int, int, int, int] | None = None
 ) -> bool:
     """在目标屏幕恢复窗口，保持最大化状态并限制普通窗口边界。"""
+    try:
+        return _fit_window_to_monitor(hwnd, reference_hwnd, normal_position)
+    except OSError:
+        # 外部窗口可能拒绝位置修改或在事件排队期间关闭，继续执行后续激活操作。
+        logging.warning("无法调整窗口 %s 到参考窗口 %s 所在屏幕。", hwnd, reference_hwnd, exc_info=True)
+        return False
+
+
+def _fit_window_to_monitor(
+    hwnd: int, reference_hwnd: int, normal_position: tuple[int, int, int, int] | None
+) -> bool:
     source_monitor = u32.MonitorFromWindow(hwnd, 2)
     target_monitor = u32.MonitorFromWindow(reference_hwnd, 2)
     source = GetMonitorInfo(source_monitor)
@@ -210,7 +221,9 @@ def release_covering_app_windows(hwnd: int, app_windows: Iterable[int]) -> bool:
         if not overlaps and not (minimized and u32.MonitorFromWindow(other, 2) == monitor):
             continue
         if not u32.SetWindowPos(other, HWND_NOTOPMOST, 0, 0, 0, 0, flags):
-            raise ctypes.WinError(ctypes.get_last_error())
+            error = ctypes.WinError(ctypes.get_last_error())
+            logging.warning("无法解除窗口 %s 的置顶状态：%s", other, error)
+            continue
         covered = True
     return covered
 

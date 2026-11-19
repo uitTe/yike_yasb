@@ -298,6 +298,30 @@ def test_hide_show_and_minimized_service_restart(monitors):
     wait_for(lambda: hwnd not in screens[0]["tabs"]._minimized_hwnds, "重新枚举后恢复状态未同步")
 
 
+def test_host_outside_connected_monitors_does_not_raise(monitors):
+    screens, windows, manager = monitors
+    tabs = screens[0]["tabs"]
+    host = screens[0]["host"]
+    hwnd = int(host.winId())
+    win32gui.SetWindowPos(hwnd, 0, 50000, 50000, 0, 0, 0x15)
+    assert tabs._get_widget_monitor_handle() is None
+    assert not tabs._should_show_window(windows[0], manager.get_window(windows[0]).as_dict())
+    manager.refresh_window_monitor(windows[0])
+
+
+def test_stopped_manager_discards_pending_window_updates(monitors):
+    _screens, windows, manager = monitors
+    manager._debounce_update(windows[0], 50)
+    manager._schedule_window_update(windows[0])
+    manager._try_add_window_delayed(windows[1], 50)
+    manager.stop()
+    QTest.qWait(150)
+    manager._update_window(windows[0])
+    assert not manager.is_initialized()
+    assert not manager.get_windows()
+    assert not manager._pending_updates and not manager._pending_monitors
+
+
 def test_window_move_closes_source_context_menu(monitors):
     screens, windows, _manager = monitors
     hwnd = windows[0]

@@ -57,6 +57,7 @@ class BarManager(QObject):
         self._registered_hotkey_widgets: set[tuple[str, str]] = set()  # (widget_name, screen_name)
         self._taskbar_controller: WindowsTaskbarController | None = None
         self._dock_controller: DockWindowController | None = None
+        self._taskbar_replacements: list[Bar] = []
 
         self.styles_modified.connect(self.on_styles_modified)
         self.config_modified.connect(self.on_config_modified)
@@ -110,6 +111,8 @@ class BarManager(QObject):
     @pyqtSlot(QScreen)
     def on_screens_update(self, _screen: QScreen) -> None:
         logging.info("Screens updated. Re-initialising all bars.")
+        # 屏幕移除后立即停止旧宿主的事件与延迟更新，重载清理异步执行。
+        get_shared_task_manager().stop()
         if self.desktop_manager is not None:
             self.desktop_manager.begin_stop()
         self._disconnect_reload_signals()
@@ -140,6 +143,14 @@ class BarManager(QObject):
         self.services.stop()
         self._threads.clear()
         self.widget_event_listeners.clear()
+
+    @pyqtSlot(str)
+    def _on_taskbar_guard_failed(self, message: str) -> None:
+        logging.error("%s 底部 Dock 已隐藏，顶部栏和其他组件继续运行。", message)
+        if self._dock_controller is not None:
+            self._dock_controller.disable()
+        for bar in self._taskbar_replacements:
+            bar.hide()
 
     def initialize_bars(self, init: bool = False, *, start_services: bool = True) -> None:
         self._widget_builder = WidgetBuilder(self.config.widgets)
@@ -204,7 +215,10 @@ class BarManager(QObject):
             if any(not any(bar._widgets.values()) for bar in replacements):
                 raise RuntimeError("接管系统任务栏的底部 Dock 必须加载组件")
             self._taskbar_controller = WindowsTaskbarController(self)
-            self._taskbar_controller.start()
+            self._taskbar_replacements = replacements
+            self._taskbar_controller.failed.connect(self._on_taskbar_guard_failed)
+            if not self._taskbar_controller.start():
+                return
             self._dock_controller = DockWindowController(
                 replacements, self, desktop_band=self.desktop_manager.band if self.desktop_manager is not None else None)
             self._dock_controller.start()

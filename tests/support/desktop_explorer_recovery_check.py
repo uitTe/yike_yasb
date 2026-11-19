@@ -84,6 +84,8 @@ parser.add_argument("output", type=Path)
 parser.add_argument("--artifact", type=Path)
 parser.add_argument("--mode", choices=("cycles", "stop", "reload"), default="cycles")
 parser.add_argument("--interactive-menus", action="store_true")
+parser.add_argument("--cycles", type=int, default=2)
+parser.add_argument("--restart-during-recovery", action="store_true")
 args = parser.parse_args()
 root = args.output.resolve()
 root.mkdir(parents=True)
@@ -125,7 +127,7 @@ with (root / "process.log").open("wb") as output:
             pid, original_bars, original_hosts, original_cards, original_views)
         baseline = (data / "boxes.json").read_bytes()
         probes = 0
-        for cycle in range(2 if args.mode == "cycles" else 1):
+        for cycle in range(args.cycles if args.mode == "cycles" else 1):
             _thread, explorer_pid = win32process.GetWindowThreadProcessId(find_desktop_view().view)
             explorer = psutil.Process(explorer_pid)
             assert Path(explorer.exe()).name.casefold() == "explorer.exe"
@@ -133,6 +135,16 @@ with (root / "process.log").open("wb") as output:
             explorer.wait(timeout=15)
             wait_for(lambda: log.read_text(encoding="utf-8").count("桌面整理正在等待新桌面") > cycle)
             assert_alive(handle, original_bars)
+            if args.restart_during_recovery:
+                for _ in range(2):
+                    next_view = wait_for(find_desktop_view)
+                    next_pid = win32process.GetWindowThreadProcessId(next_view.view)[1]
+                    assert next_pid != explorer_pid
+                    explorer = psutil.Process(next_pid)
+                    explorer.terminate()
+                    explorer.wait(timeout=15)
+                    explorer_pid = next_pid
+                    assert_alive(handle, original_bars)
             if args.mode != "cycles":
                 if args.mode == "reload" and args.artifact:
                     reloaded = subprocess.run([str(args.artifact.resolve() / "yasbc.exe"), "reload", "--wait",
@@ -181,7 +193,8 @@ with (root / "process.log").open("wb") as output:
         assert "桌面整理恢复失败" not in text and "程序停止尚未确认" not in text
         assert "Unhandled exception" not in text and "无效的窗口句柄" not in text
         result.update({"pid": pid, "bars": len(original_bars), "views": len(original_views),
-                       "restart_cycles": 2 if args.mode == "cycles" else 1,
+                       "restart_cycles": args.cycles if args.mode == "cycles" else 1,
+                       "restarts_during_each_recovery": 2 if args.restart_during_recovery else 0,
                        "bar_response_probes": probes, "layout_preserved": True})
     finally:
         if handle is not None:

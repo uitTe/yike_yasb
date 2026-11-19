@@ -144,3 +144,34 @@ def test_saved_restore_bounds_preserve_size(windows):
     assert (restored.left, restored.top, restored.right, restored.bottom) == (
         original.left, original.top, original.right, original.bottom
     )
+
+
+def test_permission_denied_window_operations_keep_caller_running(windows):
+    target, reference = windows
+    assert user32.SetWindowPos(target, 0, 300, 200, 10000, 10000, 0x14)
+    process = subprocess.run(
+        [sys.executable, "-B", str(Path(__file__).parents[1] / "support/window_permission_check.py"),
+         str(target), str(reference)],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2] / "src")},
+        capture_output=True, text=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert process.returncode == 0, (process.stdout, process.stderr)
+    assert "permission_denied_isolated" in process.stdout
+    assert "WinError 5" in process.stderr
+
+
+def test_closed_window_position_failure_is_isolated(windows):
+    target, reference = windows
+    assert PostMessage(target, 0x10, 0, 0)
+    wait_until(lambda: not user32.IsWindow(target))
+    assert not fit_window_to_monitor(target, reference)
+
+
+def test_runtime_oserror_keeps_bars_and_event_subscriptions():
+    process = subprocess.run(
+        [sys.executable, "-B", str(Path(__file__).parents[1] / "support/runtime_oserror_check.py")],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[2] / "src"), "QT_QPA_PLATFORM": "windows"},
+        capture_output=True, text=True, timeout=30, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    assert process.returncode == 0, (process.stdout, process.stderr)
+    assert "subscriptions_preserved" in process.stdout

@@ -1629,8 +1629,6 @@ class TaskbarWidget(BaseWidget):
     def _get_widget_monitor_handle(self) -> int | None:
         """查询已定位宿主的当前屏幕，避免沿用过期句柄。"""
         monitor = get_widget_monitor_hwnd(self)
-        if not monitor:
-            raise RuntimeError("应用栏宿主尚未绑定有效屏幕。")
         self.monitor_hwnd = monitor
         return monitor
 

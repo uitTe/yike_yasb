@@ -92,11 +92,18 @@ public:
         location.vt = VT_I4;
         com_ptr<IDispatch> dispatch;
         long nativeWindow = 0;
-        check_hresult(windows->FindWindowSW(&location, &location, SWC_DESKTOP, &nativeWindow, SWFO_NEEDDISPATCH, dispatch.put()));
+        const HRESULT found = windows->FindWindowSW(&location, &location, SWC_DESKTOP, &nativeWindow,
+                                                    SWFO_NEEDDISPATCH, dispatch.put());
+        check_hresult(found);
+        // Explorer 刚启动时可返回 S_FALSE 和空对象，等待桌面就绪后重新连接。
+        if (found != S_OK || !dispatch) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
         auto provider = dispatch.as<IServiceProvider>();
+        if (!provider) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
         com_ptr<IShellBrowser> browser;
         check_hresult(provider->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.put())));
+        if (!browser) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
         check_hresult(browser->QueryActiveShellView(view.put()));
+        if (!view) throw_hresult(HRESULT_FROM_WIN32(ERROR_NOT_READY));
         HWND actual = nullptr;
         check_hresult(view->GetWindow(&actual));
         Require(actual == target);

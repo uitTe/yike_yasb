@@ -235,6 +235,7 @@ class TaskbarWindowManager(QObject):
         """Tear down hooks. Balance COM init if we created it."""
         if not self._initialized and not self._win_event_hooks and not self._shell_hook_registered:
             return
+        self._initialized = False
         self._restore_bounds.clear()
         for timer, _window in self._pending_monitors.values():
             timer.stop()
@@ -416,6 +417,8 @@ class TaskbarWindowManager(QObject):
 
     def refresh_window_monitor(self, hwnd: int) -> None:
         """按真实窗口位置提交归属，先移除原屏幕页签，再增加目标页签。"""
+        if not self._initialized:
+            return
         window = self._windows.get(hwnd)
         if window is None:
             return
@@ -446,6 +449,8 @@ class TaskbarWindowManager(QObject):
 
     def handle_shell_hook_message(self, wparam: int, lparam: int) -> int:
         """Handle shell hook messages and schedule appropriate updates."""
+        if not self._initialized:
+            return 0
         if wparam == WCONST.HSHELL_GETMINRECT and lparam:
             info = SHELLHOOKINFO.from_address(lparam)
             for widget in self._taskbar_widgets:
@@ -754,6 +759,8 @@ class TaskbarWindowManager(QObject):
 
     def _delayed_uwp_check(self, hwnd: int) -> None:
         """Retry adding UWP windows after a short delay."""
+        if not self._initialized:
+            return
         try:
             if hwnd in self._windows:
                 return
@@ -773,6 +780,8 @@ class TaskbarWindowManager(QObject):
         """Try to add a window after a delay (for monitor changes)."""
 
         def delayed_check():
+            if not self._initialized:
+                return
             try:
                 if hwnd in self._windows:
                     return
@@ -809,6 +818,8 @@ class TaskbarWindowManager(QObject):
 
     def _update_window(self, hwnd: int) -> None:
         """Update cached data for a window and emit if something changed."""
+        if not self._initialized:
+            return
         self.refresh_window_monitor(hwnd)
         try:
             if hwnd in self._windows:
