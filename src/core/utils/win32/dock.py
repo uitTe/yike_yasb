@@ -1,5 +1,6 @@
 import ctypes
 import os
+import time
 from ctypes.wintypes import DWORD, POINT, RECT
 
 import pywintypes
@@ -19,10 +20,12 @@ from core.utils.win32.bindings.user32 import (
     MonitorFromRect,
     MonitorFromWindow,
     SetWindowPos,
+    ShowWindow,
     enum_windows,
     get_window_thread_process_id,
     user32,
 )
+from core.utils.win32.constants import SW_SHOWNOACTIVATE
 from core.utils.win32.system_function import start_menu
 from core.utils.win32.utils import get_process_info
 from core.utils.win32.win_key import WinKeyListener
@@ -62,7 +65,8 @@ class DockWindowController(QObject):
         self._desktop_visible = False
         self._disabled = False
         self._foreground = GetForegroundWindow()
-        self._listener = WinKeyListener(self)
+        self._last_heartbeat = time.monotonic()
+        self._listener = WinKeyListener(self, lambda: time.monotonic() - self._last_heartbeat < 1)
         self._listener.pressed.connect(self._on_win_key)
         self._listener.mouse_pressed.connect(self._on_mouse_pressed)
         self._listener.failed.connect(self._fail)
@@ -255,6 +259,7 @@ class DockWindowController(QObject):
     def _sync(self):
         if self._disabled:
             return
+        self._last_heartbeat = time.monotonic()
         if not input_desktop_active():
             return
         foreground = GetForegroundWindow()
@@ -268,12 +273,15 @@ class DockWindowController(QObject):
                 if any(int(bar.winId()) in covered and GetWindowLong(int(bar.winId()), -20) & 8 for bar in self._bars):
                     self._lower()
                 for bar in self._bars:
+                    hwnd = int(bar.winId())
+                    if bar.isVisible() and IsIconic(hwnd):
+                        ShowWindow(hwnd, SW_SHOWNOACTIVATE)
                     if (
-                        int(bar.winId()) not in covered
-                        and not GetWindowLong(int(bar.winId()), -20) & 8
+                        hwnd not in covered
+                        and not GetWindowLong(hwnd, -20) & 8
                         and self._unobstructed(bar, allow_desktop=True)
                     ):
-                        if not self._position(bar, -1):
+                        if not self._position_window(hwnd, -1):
                             return
                 self._desktop_visible = True
                 self._foreground = foreground

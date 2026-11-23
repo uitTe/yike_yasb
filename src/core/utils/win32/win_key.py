@@ -1,4 +1,5 @@
 import ctypes
+from collections.abc import Callable
 from ctypes.wintypes import MSG
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -16,8 +17,9 @@ class WinKeyListener(QThread):
     mouse_pressed = pyqtSignal(int, int)
     failed = pyqtSignal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent, ui_responsive: Callable[[], bool]):
         super().__init__(parent)
+        self._ui_responsive = ui_responsive
         self._thread_id = None
         self._held: dict[int, tuple[int, int]] = {}
         self._forwarded: set[int] = set()
@@ -51,6 +53,19 @@ class WinKeyListener(QThread):
         released = bool(event.flags & 0x80)
         flags = event.flags & 1
         if key in WIN_KEYS:
+            if not self._ui_responsive():
+                held = self._held.pop(key, None)
+                if held is None:
+                    return user32.CallNextHookEx(None, code, message, address)
+                scan, held_flags = held
+                forwarded = key in self._forwarded
+                self._forwarded.discard(key)
+                events = [] if forwarded else [(key, scan, held_flags)]
+                events.append((key, event.scanCode, flags | 2))
+                self._send(events)
+                if not self._held:
+                    self._shortcut = False
+                return 1
             if not released:
                 if key not in self._held:
                     self._held[key] = (event.scanCode, flags)

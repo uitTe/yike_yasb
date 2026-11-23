@@ -72,6 +72,10 @@ if toggled:
     toggle_desktop()
 try:
     wait_for(lambda: win32gui.GetClassName(win32gui.GetForegroundWindow()) in ("Progman", "WorkerW"))
+    hosts, cards, views = desktop_windows(process.pid)
+    organized_windows = [*hosts, *cards, *views]
+    wait_for(lambda: all(win32gui.IsWindowVisible(window) and not win32gui.IsIconic(window)
+                         for window in organized_windows))
     for cycle in range(3):
         for dock in docks:
             wait_for(lambda: bool(win32gui.GetWindowLong(dock, -20) & 8))

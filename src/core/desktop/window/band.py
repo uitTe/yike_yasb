@@ -6,8 +6,9 @@ from contextlib import contextmanager
 
 from PyQt6.QtCore import QObject, QThread, QTimer
 
-from core.utils.win32.bindings.user32 import GetClassName, InternalGetWindowText
+from core.utils.win32.bindings.user32 import GetClassName, GetForegroundWindow, InternalGetWindowText, ShowWindow
 from core.utils.win32.bindings.user32 import user32 as u
+from core.utils.win32.constants import SW_SHOWNOACTIVATE
 from core.utils.win32.desktop import DesktopScope, find_desktop_view, scope_of, z_order
 from core.utils.win32.structs import WINDOWPOS
 
@@ -162,6 +163,10 @@ class HostBand(QObject):
     def tick(self) -> None:
         if QThread.currentThread() != self.thread():
             raise RuntimeError("窗口集合只能在 UI 线程维护。")
+        if GetClassName(GetForegroundWindow()) in {"Progman", "WorkerW"}:
+            for hwnd in self._members:
+                if u.IsWindowVisible(hwnd) and u.IsIconic(hwnd):
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE)
         view = find_desktop_view()
         if view is None:
             self._diagnose("Explorer 桌面视图尚未可用")
