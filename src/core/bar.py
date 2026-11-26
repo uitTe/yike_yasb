@@ -285,6 +285,8 @@ class Bar(QWidget):
             layout = QHBoxLayout()
             layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(0)
+            if layout_type == "left":
+                layout.setAlignment(Qt.AlignmentFlag.AlignLeft)
             layout_container = QFrame()
             layout_container.setProperty("class", f"container container-{layout_type}")
 

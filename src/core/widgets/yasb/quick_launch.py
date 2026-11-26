@@ -49,6 +49,7 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -480,6 +481,7 @@ class QuickLaunchWidget(BaseWidget):
 
     def __init__(self, config: QuickLaunchConfig):
         super().__init__(class_name="quick-launch-widget")
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         self.config = config
 
         self._popup: QuickLaunchPopup | None = None
