@@ -13,6 +13,7 @@ from core.utils.win32.desktop import DesktopScope, find_desktop_view, scope_of, 
 from core.utils.win32.structs import WINDOWPOS
 
 BAND_FLAGS = 0x0002 | 0x0001 | 0x0010 | 0x0200
+SWP_NOZORDER = 0x0004
 
 
 class HostBand(QObject):
@@ -36,6 +37,7 @@ class HostBand(QObject):
     def join(self, hwnd: int, *, bottom=False) -> None:
         if hwnd not in self._members:
             self._members.insert(0, hwnd) if bottom else self._members.append(hwnd)
+            self.seat(hwnd)
         self.schedule()
 
     def leave(self, hwnd: int) -> None:
@@ -65,10 +67,38 @@ class HostBand(QObject):
         finally:
             self._settling = False
 
-    def preserve_position(self, message):
-        if message.message == 0x46 and not self._settling and message.hWnd in self._members:
-            position = ct.cast(message.lParam, ct.POINTER(WINDOWPOS)).contents
-            position.flags |= 0x4
+    def guard_position(self, message):
+        """把成员窗口的每次位置变更都约束到桌面视图上方的锚点位置。"""
+        if message.message != 0x46 or self._settling or message.hWnd not in self._members:
+            return
+        position = ct.cast(message.lParam, ct.POINTER(WINDOWPOS)).contents
+        anchor = self._anchor(message.hWnd)
+        if not anchor:
+            position.flags |= SWP_NOZORDER
+            return
+        position.hwndInsertAfter = anchor
+        position.flags &= ~SWP_NOZORDER
+
+    def _anchor(self, hwnd: int) -> int:
+        """返回成员窗口在窗口链中的下方邻居。"""
+        index = self._members.index(hwnd) if hwnd in self._members else len(self._members)
+        if index + 1 < len(self._members):
+            return self._members[index + 1]
+        return self._desktop_anchor()
+
+    def _desktop_anchor(self) -> int:
+        """返回桌面视图正上方的窗口，成员链的最后一个窗口停在它下面。"""
+        if not self._desktop:
+            view = find_desktop_view()
+            if view is None:
+                return 0
+            self._desktop = view.owner
+        if not u.IsWindow(self._desktop):
+            return 0
+        anchor = u.GetWindow(self._desktop, 3)
+        while anchor and anchor in self._members:
+            anchor = u.GetWindow(anchor, 3)
+        return anchor if anchor else 0
 
     def _scheduled_tick(self) -> None:
         self._pending = False
@@ -159,6 +189,15 @@ class HostBand(QObject):
             return self.state_correct()
         finally:
             self._settling = False
+
+    def seat(self, hwnd: int) -> None:
+        """把新成员预先放到桌面视图上方，首次显示时不会出现在窗口链顶端。"""
+        if self._settling or hwnd not in self._members:
+            return
+        anchor = self._anchor(hwnd)
+        if not anchor:
+            return
+        self._position(hwnd, anchor)
 
     def tick(self) -> None:
         if QThread.currentThread() != self.thread():

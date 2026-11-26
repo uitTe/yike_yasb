@@ -43,7 +43,7 @@ class BoxBackdrop(QWidget):
     def nativeEvent(self, event_type, message):
         if hasattr(self, "band"):
             native = ct.cast(int(message), ct.POINTER(MSG)).contents
-            self.band.preserve_position(native)
+            self.band.guard_position(native)
             result = self._forward_content(native)
             if result is not None:
                 return True, result

@@ -338,5 +338,5 @@ class ZoneCard(QFrame):
 
     def nativeEvent(self, event_type, message):
         if getattr(self, "_native", 0):
-            self.band.preserve_position(ct.cast(int(message), ct.POINTER(MSG)).contents)
+            self.band.guard_position(ct.cast(int(message), ct.POINTER(MSG)).contents)
         return False, 0

@@ -57,7 +57,7 @@ class DesktopHost(QWidget):
     def nativeEvent(self, event_type, message):
         native = ct.cast(int(message), ct.POINTER(MSG)).contents
         if native.message == 0x46:
-            self.band.preserve_position(native)
+            self.band.guard_position(native)
             self.band.schedule()
         return False, 0
 
