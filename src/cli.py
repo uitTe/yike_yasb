@@ -370,10 +370,10 @@ class CLIHandler:
 
                     # Project
                     * Repository https://github.com/uitTe/yike_yasb - report issues and share ideas
-                    * Documentation https://github.com/uitTe/yike_yasb/tree/main/docs - how to configure and use YASB Yike
+                    * Documentation https://github.com/uitTe/yike_yasb/tree/master/docs - how to configure and use YASB Yike
 
                     # Help
-                    * Help https://github.com/uitTe/yike_yasb/tree/main/docs
+                    * Help https://github.com/uitTe/yike_yasb/tree/master/docs
                     * Thank you for using YASB Yike.
                 """)
                 )

@@ -231,7 +231,7 @@ class ExampleProvider(BaseProvider):
             {
                 "title": "YASB Yike Documentation",
                 "description": "Guides and widget reference",
-                "url": "https://github.com/uitTe/yike_yasb/tree/main/docs",
+                "url": "https://github.com/uitTe/yike_yasb/tree/master/docs",
             },
             {
                 "title": "YASB Yike GitHub Repository",

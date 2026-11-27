@@ -57,7 +57,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/uitTe/yike_yasb"
-Documentation = "https://github.com/uitTe/yike_yasb/tree/main/docs"
+Documentation = "https://github.com/uitTe/yike_yasb/tree/master/docs"
 Repository = "https://github.com/uitTe/yike_yasb"
 Issues = "https://github.com/uitTe/yike_yasb/issues"
 Changelog = "https://github.com/uitTe/yike_yasb/releases/latest"

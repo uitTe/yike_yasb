@@ -14,7 +14,7 @@ IS_FROZEN = getattr(sys, "frozen", False)
 SCRIPT_PATH = os.path.dirname(sys.executable) if IS_FROZEN else os.path.dirname(os.path.abspath(__file__))
 # URLs
 GITHUB_URL = "https://github.com/uitTe/yike_yasb"
-GITHUB_DOCS_URL = f"{GITHUB_URL}/tree/main/docs"
+GITHUB_DOCS_URL = f"{GITHUB_URL}/tree/master/docs"
 # Configuration Settings
 DEFAULT_CONFIG_DIRECTORY = os.environ.get("YASB_CONFIG_DIRECTORY", os.path.join(SCRIPT_PATH, "defaults"))
 DEFAULT_STYLES_FILENAME = "styles.css"

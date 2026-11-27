@@ -51,7 +51,7 @@
 | 系统 | Windows 10 或 Windows 11 |
 | Python | 3.14 及以上 |
 | 界面框架 | PyQt6 6.10.2 |
-| 项目版本 | 1.0.0 |
+| 项目版本 | 1.0.0，见[更新日志](CHANGELOG.md) |
 | 许可 | MIT |
 
 安装包包含 Python 与运行依赖。源码运行与构建使用 [pyproject.toml](pyproject.toml) 中的依赖。
@@ -85,6 +85,7 @@ ARM64 环境编译原生模块时，给 `build.ps1` 添加 `-Architecture arm64`
 | [codex_usage.css](src/defaults/codex_usage.css) | Codex 用量组件与弹窗样式 |
 | [schema.json](schema.json) | 配置结构，供编辑器校验使用 |
 | [desktop.schema.json](desktop.schema.json) | 独立桌面整理配置结构 |
+| [CHANGELOG.md](CHANGELOG.md) | 按版本记录的更新日志 |
 
 右键点击托盘图标，选择“打开配置页面”，可以编辑组件与状态栏。保存后自动重新加载的行为由 `watch_config` 和 `watch_stylesheet` 控制。
 

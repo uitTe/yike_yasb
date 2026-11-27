@@ -1,7 +1,7 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/uitTe/yike_yasb/main/schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/uitTe/yike_yasb/master/schema.json
 
 # YASB Yike 默认配置。
-# 配置说明：https://github.com/uitTe/yike_yasb/tree/main/docs
+# 配置说明：https://github.com/uitTe/yike_yasb/tree/master/docs
 language: zh_CN
 watch_stylesheet: true
 watch_config: true
