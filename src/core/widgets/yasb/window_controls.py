@@ -14,7 +14,7 @@ from core.utils.win32.bindings.user32 import (
     GetClassName,
     GetForegroundWindow,
     GetMonitorInfo,
-    GetWindowText,
+    GetWindowTextSafe,
     MonitorFromWindow,
     get_window_thread_process_id,
 )
@@ -132,7 +132,7 @@ class _ForegroundPoller:
 
             self._last_hwnd = hwnd
 
-            title = GetWindowText(hwnd)
+            title = GetWindowTextSafe(hwnd)
             if not title or title in IGNORED_TITLES or title in IGNORED_YASB_TITLES:
                 self._broadcast(_ForegroundPollResult(hwnd, False, False, 0, ""))
                 return

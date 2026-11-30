@@ -24,7 +24,7 @@ from core.utils.win32.bindings.dwmapi import (
     DwmUnregisterThumbnail,
     DwmUpdateThumbnailProperties,
 )
-from core.utils.win32.bindings.user32 import GetWindowRect, GetWindowText, IsWindow
+from core.utils.win32.bindings.user32 import GetWindowRect, GetWindowTextSafe, IsWindow
 from core.utils.win32.constants import (
     DWM_TNP_OPACITY,
     DWM_TNP_RECTDESTINATION,
@@ -159,7 +159,7 @@ class PreviewItem(QFrame):
         self.setProperty("class", "preview-item flashing" if flashing else "preview-item")
         self._popup = popup
         self.hwnd = hwnd
-        self.title = title if title is not None else (GetWindowText(hwnd) or "")
+        self.title = title if title is not None else (GetWindowTextSafe(hwnd) or "")
         self.thumb = wintypes.HANDLE(0)
         self.thumb_rect = QRect()
 

@@ -44,7 +44,7 @@ from core.utils.win32.bindings.user32 import (
     GetMonitorInfo,
     GetWindowLong,
     GetWindowRect,
-    GetWindowText,
+    GetWindowTextSafe,
     IsIconic,
     IsWindowVisible,
     KillTimer,
@@ -773,7 +773,7 @@ class MaximizedWindowWatcher(QObject):
                 try:
                     if not IsWindowVisible(hwnd):
                         return True
-                    if not GetWindowText(hwnd):
+                    if not GetWindowTextSafe(hwnd):
                         return True
                     cls_name = GetClassName(hwnd) or ""
                     if cls_name in AppBarManager.EXCLUDED_WINDOW_CLASSES:

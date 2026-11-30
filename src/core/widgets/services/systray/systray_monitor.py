@@ -17,7 +17,7 @@ from core.utils.win32.bindings.user32 import (
     PostMessage,
     PostQuitMessage,
     RegisterWindowMessage,
-    SendMessage,
+    SendMessageWithTimeout,
     SetProp,
     SetTimer,
     SetWindowPos,
@@ -194,5 +194,5 @@ class SystrayMonitor(QObject):
             if msg in {WM_USER + 372}:  # Specific async tray messages
                 PostMessage(self.real_tray_hwnd, msg, wParam, lParam)
                 return DefWindowProc(hwnd, msg, wParam, lParam)
-            return SendMessage(self.real_tray_hwnd, msg, wParam, lParam)
+            return SendMessageWithTimeout(self.real_tray_hwnd, msg, wParam, lParam)
         return DefWindowProc(hwnd, msg, wParam, lParam)

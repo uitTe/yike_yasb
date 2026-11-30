@@ -25,6 +25,8 @@ from core.utils.win32.bindings.user32 import user32
 from core.utils.win32.desktop import find_desktop_view
 from core.validation.desktop import validate_runtime
 
+RECOVERY_DRAIN_TIMEOUT = 30
+
 
 class DesktopManager(QObject):
     status_changed = pyqtSignal(str)
@@ -51,7 +53,7 @@ class DesktopManager(QObject):
         self._shutdown_task = None
         self.recovering = False
         self._recovery_task = None
-        self._recovery_wake = asyncio.Event()
+        self._recovery_stop = asyncio.Event()
         self._screen_connections = []
         self._screen_hooks_connected = False
         self._drained = False
@@ -309,7 +311,7 @@ class DesktopManager(QObject):
                 logging.warning("桌面连接尚未恢复，%s 秒后重新连接：%s", delay, error)
                 self.status_changed.emit("桌面整理正在重新连接，顶部栏和 Dock 继续运行。")
                 try:
-                    await asyncio.wait_for(self._recovery_wake.wait(), delay)
+                    await asyncio.wait_for(self._recovery_stop.wait(), delay)
                 except TimeoutError:
                     pass
                 continue
@@ -345,7 +347,7 @@ class DesktopManager(QObject):
         if self.stopping:
             return
         self.stopping = True
-        self._recovery_wake.set()
+        self._recovery_stop.set()
         self.ready = False
         EventService().unregister_event("handle_desktop_cli", self.command_requested)
         self._reflow_timer.stop()
@@ -356,7 +358,12 @@ class DesktopManager(QObject):
 
     async def drain(self):
         if self._recovery_task is not None and asyncio.current_task() is not self._recovery_task:
-            await asyncio.wait((self._recovery_task,))
+            _, pending = await asyncio.wait((self._recovery_task,), timeout=RECOVERY_DRAIN_TIMEOUT)
+            if pending:
+                logging.warning("桌面整理恢复流程未在 %s 秒内结束，取消后继续停止。", RECOVERY_DRAIN_TIMEOUT)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
         if self._drained:
             return
         if self.organizer is not None:

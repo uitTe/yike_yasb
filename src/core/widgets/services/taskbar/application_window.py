@@ -10,7 +10,7 @@ from core.utils.win32.bindings.user32 import (
     GetProp,
     GetWindow,
     GetWindowLong,
-    GetWindowText,
+    GetWindowTextSafe,
     IsWindow,
     IsWindowEnabled,
     IsWindowVisible,
@@ -118,7 +118,7 @@ class ApplicationWindow:
 
     def get_title(self):
         try:
-            return GetWindowText(self.hwnd)
+            return GetWindowTextSafe(self.hwnd)
         except Exception:
             return ""
 

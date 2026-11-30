@@ -12,7 +12,7 @@ from core.i18n import tr
 from core.utils.shell_utils import shell_open
 from core.utils.utilities import PopupWidget, refresh_widget_style
 from core.utils.win32.bindings.kernel32 import kernel32
-from core.utils.win32.bindings.user32 import user32
+from core.utils.win32.bindings.user32 import SendMessageWithTimeout, user32
 from core.utils.win32.constants import (
     LOCALE_NAME_MAX_LENGTH,
     LOCALE_SCOUNTRY,
@@ -348,7 +348,7 @@ class LanguageWidget(BaseWidget):
 
         if is_valid_window:
             user32.SetForegroundWindow(focus_window)
-            user32.SendMessageW(focus_window, WM_INPUTLANGCHANGEREQUEST, 0, target_layout)
+            SendMessageWithTimeout(focus_window, WM_INPUTLANGCHANGEREQUEST, 0, target_layout)
             result = target_layout
         else:
             result = user32.ActivateKeyboardLayout(ctypes.c_void_p(target_layout), 0)

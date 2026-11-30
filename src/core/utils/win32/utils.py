@@ -29,7 +29,7 @@ from core.utils.win32.bindings.user32 import (
     GetMonitorInfo,
     GetWindowPlacement,
     GetWindowRect,
-    GetWindowText,
+    GetWindowTextSafe,
     IsWindowVisible,
     MonitorFromRect,
     MonitorFromWindow,
@@ -173,7 +173,7 @@ def get_process_path(pid: int) -> str | None:
 def get_process_window(pid: int) -> int:
     """A visible, titled top-level window of a process, or 0."""
     for hwnd in enum_windows():
-        if get_window_thread_process_id(hwnd)[1] == pid and IsWindowVisible(hwnd) and GetWindowText(hwnd):
+        if get_window_thread_process_id(hwnd)[1] == pid and IsWindowVisible(hwnd) and GetWindowTextSafe(hwnd):
             return hwnd
     return 0
 
@@ -289,7 +289,7 @@ def get_hwnd_info(hwnd: int) -> WindowInfo | None:
 
         return {
             "hwnd": hwnd,
-            "title": GetWindowText(hwnd),
+            "title": GetWindowTextSafe(hwnd),
             "class_name": GetClassName(hwnd),
             "process": get_process_info(hwnd),
             "monitor_hwnd": monitor_hwnd,

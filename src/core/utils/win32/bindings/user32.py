@@ -10,6 +10,8 @@ from ctypes import (
     c_long,
     c_size_t,
     c_ssize_t,
+    c_void_p,
+    cast,
     create_unicode_buffer,
     sizeof,
 )
@@ -39,6 +41,7 @@ from ctypes.wintypes import (
     WPARAM,
 )
 
+from core.utils.win32.constants import SMTO_ABORTIFHUNG, SMTO_BLOCK, WM_GETTEXT
 from core.utils.win32.structs import (
     DISPLAY_DEVICEW,
     GUID,
@@ -757,6 +760,25 @@ def GetWindowText(hwnd: int) -> str:
     return buf.value
 
 
+def GetWindowTextSafe(hwnd: int, timeout_ms: int = 500, buf_size: int = 1024) -> str:
+    """窗口标题，目标窗口不响应消息时最多等待 timeout_ms 毫秒。"""
+    title = InternalGetWindowText(hwnd, buf_size)
+    if title:
+        return title
+    buf = create_unicode_buffer(buf_size)
+    result = c_size_t()
+    sent = user32.SendMessageTimeoutW(
+        hwnd,
+        WM_GETTEXT,
+        buf_size,
+        cast(buf, c_void_p).value or 0,
+        SMTO_ABORTIFHUNG | SMTO_BLOCK,
+        timeout_ms,
+        byref(result),
+    )
+    return buf.value if sent else ""
+
+
 def GetClassLongPtr(hwnd: int, index: int) -> int:
     return user32.GetClassLongPtrW(hwnd, index)
 
@@ -807,6 +829,14 @@ def SetActiveWindow(hwnd: int) -> int:
 
 def AttachThreadInput(id_attach: int, id_attach_to: int, attach: bool) -> bool:
     return bool(user32.AttachThreadInput(id_attach, id_attach_to, attach))
+
+
+def SendMessageWithTimeout(hwnd: int, msg: int, wParam: int, lParam: int, timeout_ms: int = 1000) -> int:
+    """向其他进程的窗口发消息，目标不响应时最多等待 timeout_ms 毫秒。"""
+    result = c_size_t()
+    if not user32.SendMessageTimeoutW(hwnd, msg, wParam, lParam, SMTO_ABORTIFHUNG | SMTO_BLOCK, timeout_ms, byref(result)):
+        return 0
+    return result.value
 
 
 def SendMessageTimeout(

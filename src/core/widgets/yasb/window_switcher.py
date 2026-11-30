@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
 from core.utils.icons.service import IconService, WindowIcon
 from core.utils.qobject import is_valid_qobject
 from core.utils.utilities import PopupWidget, refresh_widget_style
-from core.utils.win32.bindings.user32 import GetWindowText, IsIconic, IsWindow, enum_windows
+from core.utils.win32.bindings.user32 import GetWindowTextSafe, IsIconic, IsWindow, enum_windows
 from core.utils.win32.utils import find_focused_screen
 from core.utils.win32.window_actions import (
     close_application,
@@ -184,7 +184,7 @@ class WindowSwitcherWidget(BaseWidget):
 
         self.buttons_list = []
         for win in taskbar_windows:
-            btn = _SwitcherItem(container, win.hwnd, GetWindowText(win.hwnd) or win.title or "")
+            btn = _SwitcherItem(container, win.hwnd, GetWindowTextSafe(win.hwnd) or win.title or "")
             btn.setProperty("class", "item")
             btn_layout = QVBoxLayout(btn)
             btn_layout.setSpacing(0)

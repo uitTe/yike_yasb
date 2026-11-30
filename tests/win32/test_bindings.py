@@ -2,7 +2,9 @@
 
 import ctypes
 import os
+import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from ctypes import POINTER, byref
@@ -51,6 +53,7 @@ from core.utils.win32.bindings.user32 import (
     GetMonitorInfo,
     GetParent,
     GetWindowText,
+    GetWindowTextSafe,
     IsWindow,
     MonitorFromRect,
     enum_child_windows,
@@ -268,6 +271,28 @@ def test_closed_window(make_window: Callable[..., int]):
         is_window_maximized(hwnd)
     with pytest.raises(OSError):
         get_window_rect(hwnd)
+
+
+def test_window_text_safe_reads_this_process_window(make_window: Callable[..., int]):
+    title = "YASB " + "y" * 700
+    assert GetWindowTextSafe(make_window(title=title)) == title
+
+
+def test_window_text_safe_answers_while_the_owner_thread_is_stuck():
+    process = subprocess.Popen(
+        [sys.executable, "-B", str(Path(__file__).parents[1] / "support/hung_window.py"), "YASB hung window"],
+        stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    try:
+        hwnd = int(process.stdout.readline())
+        started = time.monotonic()
+        title = GetWindowTextSafe(hwnd, timeout_ms=300)
+        elapsed = time.monotonic() - started
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+    assert title == "YASB hung window"
+    assert elapsed < 2, f"标题读取等待了 {elapsed:.1f} 秒，超时没有生效"
 
 
 def test_version_strings_of_a_system_dll():
